@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (
 )
 
 from dialogs import available_screen_height, make_scroll_area
-from i18n import t, LANGUAGES
+from i18n import t, LANGUAGES, TARGET_LANGUAGES
 from subtitle_window import DEFAULT_SUBTITLE_WIN_SETTINGS
 
 _PROJECT_DIR = Path(__file__).parent
@@ -151,9 +151,7 @@ class LineEditDialog(QDialog):
         self._lang_label = QLabel(t("subwin_target_lang"))
         grid.addWidget(self._lang_label, r, 0)
         self._lang_combo = QComboBox()
-        for code, native in LANGUAGES:
-            if code == "auto":
-                continue
+        for code, native in TARGET_LANGUAGES:
             self._lang_combo.addItem(f"{code} - {native}", code)
         idx = self._lang_combo.findData(self._cfg.get("lang", "zh"))
         if idx >= 0:

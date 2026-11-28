@@ -72,5 +72,15 @@ LANGUAGES = [
     ("he", "עברית"),
 ]
 
+# Translation-only variants: never pass these to an ASR engine.
+TARGET_LANGUAGES = [item for item in LANGUAGES if item[0] != "auto"]
+_zh_index = next(i for i, item in enumerate(TARGET_LANGUAGES) if item[0] == "zh")
+TARGET_LANGUAGES[_zh_index + 1:_zh_index + 1] = [
+    ("zh-TW", "繁體中文（台灣）"),
+    ("zh-CN", "简体中文"),
+]
+
 # Common languages shown directly in tray menu (no submenu)
 COMMON_LANG_CODES = {"auto", "ja", "en", "zh", "ko", "fr", "de", "es", "ru"}
+
+COMMON_TARGET_LANG_CODES = COMMON_LANG_CODES | {"zh-TW", "zh-CN"}

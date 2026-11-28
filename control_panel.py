@@ -969,7 +969,7 @@ class ControlPanel(QWidget):
         ctrl_row.addWidget(self._bench_lang)
         ctrl_row.addWidget(QLabel(t("target_label")))
         self._bench_target = QComboBox()
-        self._bench_target.addItems(["zh", "en", "ja", "ko", "fr", "de", "es", "ru"])
+        self._bench_target.addItems(["zh", "zh-TW", "zh-CN", "en", "ja", "ko", "fr", "de", "es", "ru"])
         ctrl_row.addWidget(self._bench_target)
         ctrl_row.addStretch()
         self._bench_btn = QPushButton(t("btn_test_all"))

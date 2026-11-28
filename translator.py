@@ -11,6 +11,8 @@ LANGUAGE_DISPLAY = {
     "en": "English",
     "ja": "Japanese",
     "zh": "Chinese",
+    "zh-TW": "Traditional Chinese (Taiwan)",
+    "zh-CN": "Simplified Chinese (Mainland China)",
     "ko": "Korean",
     "fr": "French",
     "de": "German",
@@ -100,7 +102,7 @@ PROMPT_PRESETS = {
 
 
 def make_openai_client(
-    api_base: str, api_key: str, proxy: str = "none", timeout=None
+    api_base: str, api_key: str, proxy: str = "none", timeout=None, headers=None
 ) -> OpenAI:
     kwargs = {"base_url": api_base, "api_key": api_key}
     if timeout is not None:
@@ -111,11 +113,23 @@ def make_openai_client(
         kwargs["http_client"] = httpx.Client(trust_env=False)
     else:
         kwargs["http_client"] = httpx.Client(proxy=proxy)
-    kwargs["default_headers"] = {
-        "User-Agent": "LiveTranslate-Glossary/1.0",
-        "x-bf-lh-app": "LiveTranslate",
-        "x-bf-lh-task": "Translation",
-    }
+    default_headers = {"User-Agent": "LiveTranslate-Glossary/1.1"}
+    if headers is not None:
+        if not isinstance(headers, dict):
+            raise ValueError("translation.headers must be a mapping")
+        for key, value in headers.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise ValueError("HTTP header names and values must be strings")
+            # Authentication and transport headers remain managed by the SDK.
+            if key.lower() in {"authorization", "host", "content-length", "transfer-encoding", "connection"}:
+                raise ValueError(f"Reserved HTTP header: {key}")
+            if not key or any(c in key + value for c in "\r\n"):
+                raise ValueError("Invalid HTTP header")
+            for existing in list(default_headers):
+                if existing.lower() == key.lower():
+                    del default_headers[existing]
+            default_headers[key] = value
+    kwargs["default_headers"] = default_headers
     return OpenAI(**kwargs)
 
 
@@ -204,8 +218,9 @@ class Translator:
         extra_body=None,
         thinking_style=None,
         glossary=None,
+        headers=None,
     ):
-        self._client = make_openai_client(api_base, api_key, proxy, timeout=timeout)
+        self._client = make_openai_client(api_base, api_key, proxy, timeout=timeout, headers=headers)
         self._no_system_role = no_system_role
         if thinking_style is None:
             # Legacy configs only carry the no_think bool
@@ -306,6 +321,10 @@ class Translator:
         except (KeyError, IndexError, ValueError) as e:
             log.warning(f"Bad prompt template, falling back to default: {e}")
             prompt = DEFAULT_PROMPT.format(source_lang=src, target_lang=tgt)
+        if self._target_language == "zh-TW":
+            prompt += "\nUse Traditional Chinese characters and natural Taiwanese vocabulary. Do not use Simplified Chinese. Preserve the intended meaning and do not invent missing content."
+        elif self._target_language == "zh-CN":
+            prompt += "\nUse Simplified Chinese characters and natural Mainland Chinese vocabulary. Do not use Traditional Chinese."
         if self._json_response:
             prompt += '\nRespond in JSON format: {"t": "translated text"}'
         return prompt

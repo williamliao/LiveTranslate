@@ -20,7 +20,7 @@ Captures system audio (WASAPI loopback) and optional microphone input, runs ASR,
 - **VTuber example glossary:** 84 initial terminology mappings for Japanese livestreams, including names, nicknames and community vocabulary.
 - **System CA support:** Use `truststore` for Windows-trusted private HTTPS certificates, including self-hosted OpenAI-compatible gateways such as Bifrost, without disabling TLS verification.
 
-The glossary is a prompt-based aid, not a guarantee of exact output. It cannot reliably repair incorrectly recognized speech. A dedicated `zh-TW` language selector is not yet implemented; use a Traditional Chinese (Taiwan) system prompt with the existing `zh` target.
+The glossary is a prompt-based aid, not a guarantee of exact output. It cannot reliably repair incorrectly recognized speech. Select `zh-TW` for Traditional Chinese (Taiwan), `zh-CN` for Simplified Chinese, or `zh` for the legacy Chinese target. These regional variants are translation-only.
 
 ## Screenshot
 
@@ -66,7 +66,7 @@ cd LiveTranslate
 
 Run `install.bat` to set up the virtual environment and dependencies. The upstream installer detects Python and GPU configuration and offers CUDA or CPU PyTorch builds.
 
-Install the additional fork dependency before launching:
+`truststore` is now declared in `requirements.txt`. If updating an existing environment and the dependency is missing, install it before launching:
 
 ```powershell
 uv pip install --python .\.venv\Scripts\python.exe truststore
@@ -208,7 +208,21 @@ Example connectivity check from the application environment (replace the hostnam
 .\.venv\Scripts\python.exe -c "import truststore; truststore.inject_into_ssl(); import httpx; print(httpx.get('https://bifrost.example.lan/v1/models').status_code)"
 ```
 
-An HTTP response indicates that the TLS connection succeeded; authentication and model routing must still be checked separately. Do not disable certificate verification. The current `main.py` imports `truststore` unconditionally, so install it explicitly after recreating the environment.
+An HTTP response indicates that the TLS connection succeeded; authentication and model routing must still be checked separately. Do not disable certificate verification. `main.py` imports `truststore` unconditionally; install the dependencies from `requirements.txt` when recreating the environment.
+
+### Application identity and gateway metadata (V1.1)
+
+Optional headers in `config.yaml` are applied to the live translation client, including streaming requests and model switches:
+
+```yaml
+translation:
+  headers:
+    User-Agent: "LiveTranslate-Glossary/1.1"
+    x-bf-lh-app: "LiveTranslate"
+    x-bf-lh-task: "Translation"
+```
+
+Merge this into the existing `translation` section rather than replacing it. Restart after editing. Remove the `x-bf-lh-*` entries if the gateway does not use Bifrost logging headers. Authentication remains managed by the OpenAI SDK. Benchmark and model-discovery requests may use separate clients.
 
 ## Architecture
 
@@ -249,11 +263,12 @@ main.py                 Entry point & pipeline
 - [x] Dynamic terminology injection
 - [x] Optional ASR hotword integration
 - [x] Windows system CA support
-- [ ] Dedicated Traditional Chinese (Taiwan) target language option
+- [x] Dedicated Traditional Chinese (Taiwan) target language option
+- [x] Configurable HTTP headers for translation requests
 - [ ] Independent ASR and translation glossary files
 - [ ] Glossary management UI
 - [ ] Controlled ASR and translation quality/latency benchmarks
-- [ ] Declare `truststore` in the project's dependency manifest
+- [x] Declare `truststore` in the project's dependency manifest
 
 ## Changelog
 

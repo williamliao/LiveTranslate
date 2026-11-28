@@ -105,7 +105,8 @@ class FunASRNanoEngine:
                     len(self._hotwords)
                 )
             if self.language:
-                kwargs["language"] = self.language
+                # The bundled model interpolates this into a Chinese instruction.
+                kwargs["language"] = {"ja": "日文", "zh": "中文", "en": "英文"}.get(self.language, self.language)
 
             with torch.inference_mode():
                 result = self._model.generate(**kwargs)
@@ -127,6 +128,7 @@ class FunASRNanoEngine:
         if not text or text == "sil":
             return None
 
+        # An explicit hint takes precedence over ambiguous kanji-only text.
         detected_lang = self.language or self._guess_language(text)
 
         log.debug(f"ASR: {text}")

@@ -2,7 +2,7 @@ import ctypes
 import os
 
 import psutil
-from i18n import t, LANGUAGES
+from i18n import t, LANGUAGES, TARGET_LANGUAGES
 from PyQt6.QtCore import QPoint, QPropertyAnimation, QEasingCurve, QSize, Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QCursor, QFont
 from PyQt6.QtWidgets import (
@@ -792,9 +792,7 @@ class DragHandle(QWidget):
         self._target_lang.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        for code, native in LANGUAGES:
-            if code == "auto":
-                continue
+        for code, native in TARGET_LANGUAGES:
             self._target_lang.addItem(f"{code} - {native}", code)
         self._target_lang.currentIndexChanged.connect(
             lambda idx: self.target_language_changed.emit(

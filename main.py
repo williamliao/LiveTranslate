@@ -76,7 +76,8 @@ from dialogs import (
     ModelDownloadDialog,
     _ModelLoadDialog,
 )
-from i18n import t, set_lang, LANGUAGES, COMMON_LANG_CODES
+from i18n import (t, set_lang, LANGUAGES, COMMON_LANG_CODES,
+                  TARGET_LANGUAGES, COMMON_TARGET_LANG_CODES)
 
 _NO_PENDING = object()
 
@@ -214,6 +215,7 @@ class LiveTranslateApp:
         self._target_language = config["translation"]["target_language"]
         self._translator = Translator(
             glossary=self._glossary,
+            headers=config["translation"].get("headers"),
             api_base=config["translation"]["api_base"],
             api_key=config["translation"]["api_key"],
             model=config["translation"]["model"],
@@ -328,6 +330,8 @@ class LiveTranslateApp:
             self._interim_interval = settings["interim_interval"]
         if "target_language" in settings:
             self._target_language = settings["target_language"]
+            if self._translator:
+                self._translator.set_target_language(self._target_language)
             if self._overlay:
                 self._overlay.set_target_language(self._target_language)
         if "timeout" in settings and self._translator:
@@ -398,9 +402,10 @@ class LiveTranslateApp:
             try:
                 client.set_language(language)
             except ASRWorkerError as exc:
-                log.warning(f"ASR language update failed: {exc}")
-            self._update_restart_config(language=language)
-            self._clear_pending_language(language)
+                log.warning(f"ASR language update failed; will retry: {exc}")
+            else:
+                self._update_restart_config(language=language)
+                self._clear_pending_language(language)
         if pad_seconds is not _NO_PENDING:
             if not (asr_type == "funasr" and not funasr_supports_padding(funasr_key)):
                 try:
@@ -479,6 +484,7 @@ class LiveTranslateApp:
             timeout = self._panel.get_settings().get("timeout", 10)
         self._translator = Translator(
             glossary=self._glossary,
+            headers=self._config["translation"].get("headers"),
             api_base=model_config["api_base"],
             api_key=model_config["api_key"],
             model=model_config["model"],
@@ -610,7 +616,7 @@ class LiveTranslateApp:
             "display_name": display_name,
             "remote_asr_url": remote_asr_url,
         }
-        worker_config["hotwords"] = self._glossary.hotwords()
+        worker_config["hotwords"] = self._glossary.hotwords(worker_config["language"])
         target_state = {
             "type": engine_type,
             "signature": signature,
@@ -1293,7 +1299,7 @@ class LiveTranslateApp:
             return
 
         source_lang = result["language"]
-        asr_lang_setting = self._panel.get_settings().get("asr_language", "auto") if self._panel else "auto"
+        asr_lang_setting = self._panel.get_settings().get("asr_language", self._config["asr"].get("language", "auto")) if self._panel else self._config["asr"].get("language", "auto")
         if asr_lang_setting != "auto" and source_lang != asr_lang_setting:
             log.info(
                 f"Language filter: expected '{asr_lang_setting}' but got '{source_lang}', "
@@ -1539,7 +1545,7 @@ class LiveTranslateApp:
         if not original_text or not any(c.isalnum() for c in original_text):
             return
 
-        asr_lang_setting = self._panel.get_settings().get("asr_language", "auto") if self._panel else "auto"
+        asr_lang_setting = self._panel.get_settings().get("asr_language", self._config["asr"].get("language", "auto")) if self._panel else self._config["asr"].get("language", "auto")
         if asr_lang_setting != "auto" and source_lang != asr_lang_setting:
             log.info(f"Language filter: expected '{asr_lang_setting}' but got '{source_lang}', discarding: {original_text[:60]}")
             return
@@ -1600,7 +1606,7 @@ class LiveTranslateApp:
             if self._interim_pending:
                 text = self._interim_pending
                 self._interim_pending = ""
-                lang = self._panel.get_settings().get("asr_language", "auto") if self._panel else "auto"
+                lang = self._panel.get_settings().get("asr_language", self._config["asr"].get("language", "auto")) if self._panel else self._config["asr"].get("language", "auto")
                 if lang == "auto":
                     lang = "unknown"
                 self._process_segment_text(text, lang)
@@ -2196,13 +2202,11 @@ def main():
     _lang_actions = {}
     lang_more_menu = QMenu(t("tray_more_langs"))
 
-    for code, native in LANGUAGES:
-        if code == "auto":
-            continue
+    for code, native in TARGET_LANGUAGES:
         action = QAction(f"{code} - {native}", checkable=True)
         lang_action_group.addAction(action)
         action.triggered.connect(lambda checked, lc=code: _on_tray_lang_switch(lc))
-        if code in COMMON_LANG_CODES:
+        if code in COMMON_TARGET_LANG_CODES:
             lang_menu.addAction(action)
         else:
             lang_more_menu.addAction(action)
