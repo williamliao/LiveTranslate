@@ -44,6 +44,7 @@ from audio_capture import AudioCapture
 from vad_processor import VADProcessor
 from asr_client import ASRClient, ASRWorkerError, ASRWorkerExited, ASRWorkerTimeout
 from translator import Translator, RepetitionError
+from glossary import Glossary
 from transcript_writer import TranscriptWriter
 
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QDialog, QMessageBox
@@ -158,6 +159,7 @@ def load_config():
 class LiveTranslateApp:
     def __init__(self, config):
         self._config = config
+        self._glossary = Glossary(config.get("glossary"), Path(__file__).parent)
         self._running = False
         self._paused = False
         self._asr_ready = False  # True when ASR model is loaded
@@ -209,6 +211,7 @@ class LiveTranslateApp:
         self._asr_recycle_delta_mb = 2048
         self._target_language = config["translation"]["target_language"]
         self._translator = Translator(
+            glossary=self._glossary,
             api_base=config["translation"]["api_base"],
             api_key=config["translation"]["api_key"],
             model=config["translation"]["model"],
@@ -473,6 +476,7 @@ class LiveTranslateApp:
         if self._panel:
             timeout = self._panel.get_settings().get("timeout", 10)
         self._translator = Translator(
+            glossary=self._glossary,
             api_base=model_config["api_base"],
             api_key=model_config["api_key"],
             model=model_config["model"],
@@ -604,6 +608,7 @@ class LiveTranslateApp:
             "display_name": display_name,
             "remote_asr_url": remote_asr_url,
         }
+        worker_config["hotwords"] = self._glossary.hotwords()
         target_state = {
             "type": engine_type,
             "signature": signature,

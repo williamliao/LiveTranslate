@@ -54,7 +54,20 @@ class FunASRNanoEngine:
         finally:
             os.chdir(prev_cwd)
         self.language = None
+        self._hotwords = []
         log.info(f"{engine_type} loaded: {model_name} on {device} (hub={hub})")
+
+    def set_hotwords(self, hotwords):
+        self._hotwords = list(hotwords)
+
+        log.info(
+            'Nano hotwords configured: %d',
+            len(self._hotwords)
+        )
+        log.debug(
+            'Nano hotwords list: %s',
+            self._hotwords
+        )
 
     def set_language(self, language: str):
         old = self.language
@@ -85,6 +98,12 @@ class FunASRNanoEngine:
                 wf.writeframes(audio_16bit.tobytes())
 
             kwargs = {"input": [tmp], "batch_size": 1, "disable_pbar": True}
+            if self._hotwords and self.language in (None, "ja"):
+                kwargs["hotwords"] = self._hotwords
+                log.debug(
+                    'Nano inference using %d hotwords',
+                    len(self._hotwords)
+                )
             if self.language:
                 kwargs["language"] = self.language
 

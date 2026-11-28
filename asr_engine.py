@@ -1,4 +1,5 @@
 import logging
+import inspect
 import gc
 import os
 
@@ -71,6 +72,9 @@ class ASREngine:
         else:
             log.info("Whisper input padding disabled")
 
+    def set_hotwords(self, hotwords):
+        self._hotwords = list(hotwords)
+
     def set_language(self, language: str):
         old = self.language
         self.language = language if language != "auto" else None
@@ -126,12 +130,20 @@ class ASREngine:
             dict with 'text', 'language', 'language_name' (and 'words' if word_timestamps) or None.
         """
         audio_input = self._prepare_audio_input(audio)
+        kwargs = {}
+        hotwords = getattr(self, "_hotwords", [])
+        if hotwords and self.language in (None, "ja"):
+            if "hotwords" in inspect.signature(self._model.transcribe).parameters:
+                kwargs["hotwords"] = "、".join(hotwords)
+            else:
+                log.warning("Installed faster-whisper does not expose hotwords")
         segments, info = self._model.transcribe(
             audio_input,
             language=self.language,
             beam_size=5,
             vad_filter=False,
             word_timestamps=word_timestamps,
+            **kwargs,
         )
 
         text_parts = []

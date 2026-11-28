@@ -1,0 +1,436 @@
+{
+  "terms": [
+    {
+      "source": "兎田ぺこら",
+      "target": "兔田佩克拉",
+      "aliases": [
+        "兎田ペコラ"
+      ]
+    },
+    {
+      "source": "ぺこちゃん",
+      "target": "佩克拉",
+      "aliases": [
+        "ペコちゃん"
+      ]
+    },
+    {
+      "source": "さくらみこ",
+      "target": "櫻巫女",
+      "aliases": []
+    },
+    {
+      "source": "みこち",
+      "target": "Miko",
+      "aliases": [
+        "ミコち"
+      ]
+    },
+    {
+      "source": "星街すいせい",
+      "target": "星街彗星",
+      "aliases": []
+    },
+    {
+      "source": "すいちゃん",
+      "target": "Suisei",
+      "aliases": []
+    },
+    {
+      "source": "宝鐘マリン",
+      "target": "寶鐘瑪琳",
+      "aliases": []
+    },
+    {
+      "source": "マリン船長",
+      "target": "瑪琳船長",
+      "aliases": []
+    },
+    {
+      "source": "白上フブキ",
+      "target": "白上吹雪",
+      "aliases": []
+    },
+    {
+      "source": "フブちゃん",
+      "target": "吹雪",
+      "aliases": []
+    },
+    {
+      "source": "戌神ころね",
+      "target": "戌神沁音",
+      "aliases": []
+    },
+    {
+      "source": "猫又おかゆ",
+      "target": "貓又小粥",
+      "aliases": []
+    },
+    {
+      "source": "大空スバル",
+      "target": "大空昴",
+      "aliases": []
+    },
+    {
+      "source": "大神ミオ",
+      "target": "大神澪",
+      "aliases": []
+    },
+    {
+      "source": "百鬼あやめ",
+      "target": "百鬼綾目",
+      "aliases": []
+    },
+    {
+      "source": "紫咲シオン",
+      "target": "紫咲詩音",
+      "aliases": []
+    },
+    {
+      "source": "湊あくあ",
+      "target": "湊阿庫婭",
+      "aliases": []
+    },
+    {
+      "source": "白銀ノエル",
+      "target": "白銀諾艾爾",
+      "aliases": []
+    },
+    {
+      "source": "不知火フレア",
+      "target": "不知火芙蕾雅",
+      "aliases": []
+    },
+    {
+      "source": "角巻わため",
+      "target": "角卷綿芽",
+      "aliases": []
+    },
+    {
+      "source": "常闇トワ",
+      "target": "常闇永遠",
+      "aliases": []
+    },
+    {
+      "source": "天音かなた",
+      "target": "天音彼方",
+      "aliases": []
+    },
+    {
+      "source": "獅白ぼたん",
+      "target": "獅白牡丹",
+      "aliases": []
+    },
+    {
+      "source": "雪花ラミィ",
+      "target": "雪花菈米",
+      "aliases": []
+    },
+    {
+      "source": "尾丸ポルカ",
+      "target": "尾丸波爾卡",
+      "aliases": []
+    },
+    {
+      "source": "桃鈴ねね",
+      "target": "桃鈴音音",
+      "aliases": []
+    },
+    {
+      "source": "ラプラス・ダークネス",
+      "target": "拉普拉斯・達克尼斯",
+      "aliases": []
+    },
+    {
+      "source": "鷹嶺ルイ",
+      "target": "鷹嶺琉依",
+      "aliases": []
+    },
+    {
+      "source": "博衣こより",
+      "target": "博衣小夜璃",
+      "aliases": []
+    },
+    {
+      "source": "沙花叉クロヱ",
+      "target": "沙花叉克蘿耶",
+      "aliases": [
+        "沙花叉クロエ"
+      ]
+    },
+    {
+      "source": "風真いろは",
+      "target": "風真伊呂波",
+      "aliases": []
+    },
+    {
+      "source": "火威青",
+      "target": "火威青",
+      "aliases": []
+    },
+    {
+      "source": "音乃瀬奏",
+      "target": "音乃瀨奏",
+      "aliases": []
+    },
+    {
+      "source": "一条莉々華",
+      "target": "一條莉莉華",
+      "aliases": []
+    },
+    {
+      "source": "儒烏風亭らでん",
+      "target": "儒烏風亭螺鈿",
+      "aliases": []
+    },
+    {
+      "source": "轟はじめ",
+      "target": "轟一",
+      "aliases": []
+    },
+    {
+      "source": "ホロライブ",
+      "target": "Hololive",
+      "aliases": []
+    },
+    {
+      "source": "ホロメン",
+      "target": "Hololive 成員",
+      "aliases": []
+    },
+    {
+      "source": "にじさんじ",
+      "target": "彩虹社",
+      "aliases": []
+    },
+    {
+      "source": "ぶいすぽっ！",
+      "target": "VSPO!",
+      "aliases": [
+        "ぶいすぽ"
+      ]
+    },
+    {
+      "source": "推し活",
+      "target": "推活",
+      "aliases": []
+    },
+    {
+      "source": "箱推し",
+      "target": "團推",
+      "aliases": []
+    },
+    {
+      "source": "単推し",
+      "target": "單推",
+      "aliases": []
+    },
+    {
+      "source": "同時視聴",
+      "target": "同步觀看",
+      "aliases": []
+    },
+    {
+      "source": "切り抜き",
+      "target": "精華剪輯",
+      "aliases": []
+    },
+    {
+      "source": "コラボ",
+      "target": "連動",
+      "aliases": []
+    },
+    {
+      "source": "てぇてぇ",
+      "target": "尊",
+      "aliases": [
+        "てえてえ"
+      ]
+    },
+    {
+      "source": "神回",
+      "target": "神回",
+      "aliases": []
+    },
+    {
+      "source": "腹筋崩壊",
+      "target": "笑到肚子痛",
+      "aliases": []
+    },
+    {
+      "source": "初配信",
+      "target": "初次直播",
+      "aliases": []
+    },
+    {
+      "source": "歌枠",
+      "target": "歌回",
+      "aliases": []
+    },
+    {
+      "source": "雑談枠",
+      "target": "雜談台",
+      "aliases": []
+    },
+    {
+      "source": "耐久配信",
+      "target": "耐久直播",
+      "aliases": []
+    },
+    {
+      "source": "凸待ち",
+      "target": "等待突擊連線",
+      "aliases": []
+    },
+    {
+      "source": "逆凸",
+      "target": "主動突擊連線",
+      "aliases": []
+    },
+    {
+      "source": "スパチャ",
+      "target": "Super Chat",
+      "aliases": []
+    },
+    {
+      "source": "赤スパ",
+      "target": "紅色 Super Chat",
+      "aliases": []
+    },
+    {
+      "source": "メン限",
+      "target": "會員限定",
+      "aliases": []
+    },
+    {
+      "source": "メンシ",
+      "target": "會員資格",
+      "aliases": []
+    },
+    {
+      "source": "アーカイブ",
+      "target": "直播存檔",
+      "aliases": []
+    },
+    {
+      "source": "案件配信",
+      "target": "工商直播",
+      "aliases": []
+    },
+    {
+      "source": "初見さん",
+      "target": "新觀眾",
+      "aliases": []
+    },
+    {
+      "source": "初見プレイ",
+      "target": "初次遊玩",
+      "aliases": []
+    },
+    {
+      "source": "ネタバレ",
+      "target": "劇透",
+      "aliases": []
+    },
+    {
+      "source": "指示厨",
+      "target": "指揮廚",
+      "aliases": []
+    },
+    {
+      "source": "鳩行為",
+      "target": "傳話行為",
+      "aliases": []
+    },
+    {
+      "source": "ROM専",
+      "target": "潛水觀眾",
+      "aliases": []
+    },
+    {
+      "source": "リスナー",
+      "target": "觀眾",
+      "aliases": []
+    },
+    {
+      "source": "ガチ恋",
+      "target": "真愛勢",
+      "aliases": []
+    },
+    {
+      "source": "厄介オタク",
+      "target": "麻煩粉絲",
+      "aliases": []
+    },
+    {
+      "source": "沼る",
+      "target": "入坑",
+      "aliases": []
+    },
+    {
+      "source": "限界オタク",
+      "target": "激動到極限的粉絲",
+      "aliases": []
+    },
+    {
+      "source": "お披露目",
+      "target": "首次公開亮相",
+      "aliases": []
+    },
+    {
+      "source": "新衣装",
+      "target": "新服裝",
+      "aliases": []
+    },
+    {
+      "source": "立ち絵",
+      "target": "立繪",
+      "aliases": []
+    },
+    {
+      "source": "ママ絵師",
+      "target": "角色原畫師",
+      "aliases": []
+    },
+    {
+      "source": "パパモデラー",
+      "target": "模型製作者",
+      "aliases": []
+    },
+    {
+      "source": "卒業配信",
+      "target": "畢業直播",
+      "aliases": []
+    },
+    {
+      "source": "活動休止",
+      "target": "暫停活動",
+      "aliases": []
+    },
+    {
+      "source": "配信終了",
+      "target": "直播結束",
+      "aliases": []
+    },
+    {
+      "source": "おつぺこ",
+      "target": "Otsupeko",
+      "aliases": []
+    },
+    {
+      "source": "こんぺこ",
+      "target": "Konpeko",
+      "aliases": []
+    },
+    {
+      "source": "にゃっはろー",
+      "target": "Nyahallo",
+      "aliases": []
+    },
+    {
+      "source": "おつみこ",
+      "target": "Otsumiko",
+      "aliases": []
+    }
+  ]
+}

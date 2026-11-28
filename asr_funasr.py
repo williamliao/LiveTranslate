@@ -41,6 +41,10 @@ class FunASREngine:
             f"({self.model_key}, family={self.family})"
         )
 
+    def set_hotwords(self, hotwords):
+        if hasattr(self._engine, "set_hotwords"):
+            self._engine.set_hotwords(hotwords)
+
     def set_language(self, language: str):
         if hasattr(self._engine, "set_language"):
             self._engine.set_language(language)

@@ -198,6 +198,7 @@ class Translator:
         overrides=None,
         extra_body=None,
         thinking_style=None,
+        glossary=None,
     ):
         self._client = make_openai_client(api_base, api_key, proxy, timeout=timeout)
         self._no_system_role = no_system_role
@@ -229,6 +230,7 @@ class Translator:
         if self._extra_body:
             log.info(f"Translator extra_body: {self._extra_body}")
         self._system_prompt_template = system_prompt or DEFAULT_PROMPT
+        self._glossary = glossary
         self._context_turns = 0
         self._history = []  # list of (source_text, translated_text)
         self._last_prompt_tokens = 0
@@ -280,6 +282,7 @@ class Translator:
         t._overrides = dict(self._overrides)
         t._extra_body = dict(self._extra_body)
         t._system_prompt_template = self._system_prompt_template
+        t._glossary = self._glossary
         t._context_turns = 0
         t._history = []
         t._last_prompt_tokens = 0
@@ -361,6 +364,8 @@ class Translator:
 
     def translate(self, text: str, source_language: str = "en"):
         system_prompt = self._build_system_prompt(source_language)
+        if self._glossary is not None:
+            system_prompt += self._glossary.prompt(text, source_language, self._target_language)
         if self._streaming:
             result = self._translate_streaming(system_prompt, text)
         else:
@@ -379,6 +384,8 @@ class Translator:
         Caller should use the last yielded value as the final result.
         """
         system_prompt = self._build_system_prompt(source_language)
+        if self._glossary is not None:
+            system_prompt += self._glossary.prompt(text, source_language, self._target_language)
         if not self._streaming:
             result = self._translate_sync(system_prompt, text)
             self._append_history(text, result)

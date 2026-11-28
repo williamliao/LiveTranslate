@@ -99,6 +99,8 @@ def _load_engine(config: dict):
 
     if hasattr(engine, "set_language"):
         engine.set_language(language)
+    if hasattr(engine, "set_hotwords"):
+        engine.set_hotwords(config.get("hotwords", []))
     return engine
 
 

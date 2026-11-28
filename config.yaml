@@ -84,3 +84,18 @@ subtitle:
   display_duration: 5.0
   # Window opacity (0.0 - 1.0)
   opacity: 0.95
+
+# LiveTranslate glossary V1 (restart after editing)
+glossary:
+  enabled: true
+  directory: glossary
+  active: [example.json]
+  target_languages: [zh, zh-TW]
+
+  asr:
+    enabled: false
+    max_hotwords: 0
+
+  translation:
+    enabled: true
+    max_matches: 10
