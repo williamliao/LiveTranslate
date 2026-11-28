@@ -153,6 +153,8 @@ class LineEditDialog(QDialog):
         self._lang_combo = QComboBox()
         for code, native in TARGET_LANGUAGES:
             self._lang_combo.addItem(f"{code} - {native}", code)
+        metrics = self._lang_combo.fontMetrics()
+        self._lang_combo.view().setMinimumWidth(max(metrics.horizontalAdvance(self._lang_combo.itemText(i)) for i in range(self._lang_combo.count())) + 48)
         idx = self._lang_combo.findData(self._cfg.get("lang", "zh"))
         if idx >= 0:
             self._lang_combo.setCurrentIndex(idx)

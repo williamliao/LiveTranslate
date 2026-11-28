@@ -224,6 +224,10 @@ translation:
 
 Merge this into the existing `translation` section rather than replacing it. Restart after editing. Remove the `x-bf-lh-*` entries if the gateway does not use Bifrost logging headers. Authentication remains managed by the OpenAI SDK. Benchmark and model-discovery requests may use separate clients.
 
+## Qwen3-ASR remote backend (V1.2)
+
+An optional independent [Qwen3-ASR server](servers/qwen_asr/README.md) supports both LiveTranslate raw PCM and OpenAI-style multipart transcription. It reuses the existing Remote ASR protocol without adding dependencies to the main environment. Context is disabled by default.
+
 ## Architecture
 
 ```text
@@ -246,7 +250,7 @@ main.py                 Entry point & pipeline
 ├── asr_sensevoice.py   SenseVoice backend
 ├── asr_funasr_nano.py  FunASR Nano backend
 ├── asr_anime_whisper.py Anime-Whisper backend
-├── asr_remote.py       Remote Whisper client
+├── asr_remote.py       Remote ASR client
 ├── translator.py       OpenAI-compatible translation client
 ├── glossary.py         External glossary manager (fork)
 ├── glossary/           JSON terminology files (fork)

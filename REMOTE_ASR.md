@@ -1,4 +1,6 @@
-# Remote Whisper ASR
+# Remote ASR
+
+For Qwen3-ASR, see [server setup](servers/qwen_asr/README.md). The original faster-whisper server instructions follow.
 
 Run speech recognition on a **separate GPU machine** and have LiveTranslate talk
 to it over HTTP. Useful when the PC running LiveTranslate has no NVIDIA GPU
@@ -81,7 +83,7 @@ journalctl -u asr.service -f          # follow logs
 ## 2. In LiveTranslate — point at the server
 
 1. Open **Settings → VAD / ASR**.
-2. Set **ASR engine** to **Remote Whisper (remote GPU server)**.
+2. Set **ASR engine** to **Remote ASR (HTTP Server)**.
 3. Enter the address in **Remote ASR Server URL**, e.g. `http://192.168.1.10:8765`.
 
 Recognition now runs on the GPU machine; no local ASR model download is needed.

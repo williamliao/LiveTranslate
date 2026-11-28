@@ -1,0 +1,13 @@
+server:
+  host: '127.0.0.1'
+  port: 8788
+model:
+  name: 'Qwen/Qwen3-ASR-1.7B'
+  device: 'cuda:1'
+  dtype: 'bfloat16'
+  attention: 'flash_attention_2' # null for default attention
+  max_new_tokens: 256
+asr:
+  context: '' # disabled: may leak into transcription
+  warmup: true
+  warmup_audio: null # optional path to short Japanese WAV, relative to this file

@@ -36,6 +36,7 @@ class RemoteASREngine:
                 f"Cannot reach remote ASR server at {server_url}: {e}. "
                 f"Make sure asr_server.py is running and the URL is correct."
             ) from e
+        self.server_info = info
         log.info(f"Connected to remote ASR server: {info}")
 
     # --- ASRClient-compatible shim ----------------------------------------

@@ -217,7 +217,7 @@ class ControlPanel(QWidget):
                 f"[{t('asr_accurate')}] Whisper (faster-whisper)",
                 f"[{t('asr_fast')}] FunASR",
                 "Anime-Whisper (ja, anime/galgame)",
-                "Remote Whisper (remote GPU server)",
+                "Remote ASR (HTTP Server)",
             ]
         )
         engine_map_idx = {
@@ -1238,6 +1238,7 @@ class ControlPanel(QWidget):
     # ── Model Management ──
 
     def _refresh_model_list(self):
+        previous_row = self._model_list.currentRow()
         self._model_list.clear()
         active = self._current_settings.get("active_model", 0)
         for i, m in enumerate(self._current_settings.get("models", [])):
@@ -1253,6 +1254,10 @@ class ControlPanel(QWidget):
                 font.setBold(True)
                 item.setFont(font)
             self._model_list.addItem(item)
+        count = self._model_list.count()
+        if count:
+            row = previous_row if 0 <= previous_row < count else active
+            self._model_list.setCurrentRow(max(0, min(row, count - 1)))
 
     def _emit_models_list_changed(self):
         models = self._current_settings.get("models", [])
@@ -1273,7 +1278,10 @@ class ControlPanel(QWidget):
         row = self._model_list.currentRow()
         models = self._current_settings.get("models", [])
         if row < 0 or row >= len(models):
-            return
+            row = self._current_settings.get("active_model", 0)
+            if not 0 <= row < len(models):
+                return
+            self._model_list.setCurrentRow(row)
         dlg = ModelEditDialog(self, models[row])
         if dlg.exec():
             data = dlg.get_data()

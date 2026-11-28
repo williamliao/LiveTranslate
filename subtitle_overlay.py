@@ -794,6 +794,9 @@ class DragHandle(QWidget):
         )
         for code, native in TARGET_LANGUAGES:
             self._target_lang.addItem(f"{code} - {native}", code)
+        metrics = self._target_lang.fontMetrics()
+        popup_width = max(metrics.horizontalAdvance(self._target_lang.itemText(i)) for i in range(self._target_lang.count())) + 48
+        self._target_lang.view().setMinimumWidth(popup_width)
         self._target_lang.currentIndexChanged.connect(
             lambda idx: self.target_language_changed.emit(
                 self._target_lang.currentData() or "zh"

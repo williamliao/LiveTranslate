@@ -1,0 +1,7 @@
+# Install compatible CUDA PyTorch separately. Flash Attention is optional.
+qwen-asr==0.0.6
+fastapi
+uvicorn
+python-multipart
+numpy
+PyYAML

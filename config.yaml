@@ -43,7 +43,7 @@ translation:
   source_language: "auto"
   # Optional HTTP headers for translation requests (restart after editing).
   headers:
-    User-Agent: "LiveTranslate-Glossary/1.1"
+    User-Agent: "LiveTranslate-Glossary/1.2"
     x-bf-lh-app: "LiveTranslate"
     x-bf-lh-task: "Translation"
   # Context window size (number of recent translations to include)
