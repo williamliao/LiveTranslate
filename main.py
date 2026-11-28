@@ -47,6 +47,7 @@ from vad_processor import VADProcessor
 from asr_client import ASRClient, ASRWorkerError, ASRWorkerExited, ASRWorkerTimeout
 from translator import Translator, RepetitionError
 from glossary import Glossary
+from v13_metrics import ASRMetrics
 from transcript_writer import TranscriptWriter
 
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QDialog, QMessageBox
@@ -215,6 +216,7 @@ class LiveTranslateApp:
         self._target_language = config["translation"]["target_language"]
         self._translator = Translator(
             glossary=self._glossary,
+            history_mode=config["translation"].get("history_mode", "paired"),
             headers=config["translation"].get("headers"),
             api_base=config["translation"]["api_base"],
             api_key=config["translation"]["api_key"],
@@ -235,6 +237,8 @@ class LiveTranslateApp:
         self._asr_thread = None
         self._asr_queue = queue.Queue(maxsize=16)
         self._tl_executor = ThreadPoolExecutor(max_workers=8)
+        self._primary_tl_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="primary-tl")
+        self._asr_metrics = ASRMetrics()
 
         self._transcript = TranscriptWriter(Path(__file__).parent / "transcripts")
 
@@ -484,6 +488,7 @@ class LiveTranslateApp:
             timeout = self._panel.get_settings().get("timeout", 10)
         self._translator = Translator(
             glossary=self._glossary,
+            history_mode=self._config["translation"].get("history_mode", "paired"),
             headers=self._config["translation"].get("headers"),
             api_base=model_config["api_base"],
             api_key=model_config["api_key"],
@@ -869,11 +874,13 @@ class LiveTranslateApp:
         except (ASRWorkerExited, ASRWorkerTimeout) as exc:
             asr_ms = (time.perf_counter() - asr_start) * 1000
             self._log_mem_after_asr(f"{kind}:error", audio_seconds, asr_ms)
+            self._asr_metrics.error(asr_type)
             self._recover_asr_worker(client, str(exc))
             raise
         except ASRWorkerError as exc:
             asr_ms = (time.perf_counter() - asr_start) * 1000
             self._log_mem_after_asr(f"{kind}:error", audio_seconds, asr_ms)
+            self._asr_metrics.error(asr_type)
             fatal = False
             with self._asr_lock:
                 if self._asr is client:
@@ -885,6 +892,7 @@ class LiveTranslateApp:
         except Exception:
             asr_ms = (time.perf_counter() - asr_start) * 1000
             self._log_mem_after_asr(f"{kind}:error", audio_seconds, asr_ms)
+            self._asr_metrics.error(asr_type)
             raise
         with self._asr_lock:
             if self._asr is client:
@@ -892,6 +900,8 @@ class LiveTranslateApp:
                 self._asr_restart_count = 0
         asr_ms = (time.perf_counter() - asr_start) * 1000
         self._log_mem_after_asr(kind, audio_seconds, asr_ms)
+        if self._asr is client:
+            self._asr_metrics.record(asr_type, audio_seconds, asr_ms, bool(result))
         return result, asr_ms
 
     def _start_worker_from_state(self, state: dict, expected_gen: int) -> bool:
@@ -1095,13 +1105,15 @@ class LiveTranslateApp:
         try:
             tl_start = time.perf_counter()
             translated = None
-            for partial in self._translator.translate_iter(text, source_lang):
+            translator = self._translator
+            target_lang = translator._target_language
+            for partial in translator.translate_iter(text, source_lang):
                 translated = partial
                 if self._overlay:
                     self._overlay.update_streaming(msg_id, partial)
             tl_ms = (time.perf_counter() - tl_start) * 1000
             self._translate_count += 1
-            pt, ct = self._translator.last_usage
+            pt, ct = translator.last_usage
             self._total_prompt_tokens += pt
             self._total_completion_tokens += ct
             cost = self._compute_cost()
@@ -1120,7 +1132,7 @@ class LiveTranslateApp:
                     cost,
                 )
             if self._subwin and self._subwin.isVisible() and translated:
-                tl_dict = {self._target_language: translated}
+                tl_dict = {target_lang: translated}
                 if extra_langs:
                     self._translate_extra_langs(text, source_lang, extra_langs, tl_dict)
                 self._subwin.update_text(text, tl_dict)
@@ -1181,6 +1193,8 @@ class LiveTranslateApp:
             return
         n = len(self._subwin.get_target_languages()) if self._subwin else 1
         self._tl_executor = ThreadPoolExecutor(max_workers=max(8, n + 1))
+        self._primary_tl_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="primary-tl")
+        self._asr_metrics = ASRMetrics()
         self._asr_queue = queue.Queue(maxsize=16)
         self._running = True
         self._paused = False
@@ -1232,6 +1246,7 @@ class LiveTranslateApp:
         self._last_interim_samples = 0
         self._last_interim_check_time = 0.0
         self._interim_committed_tail = ""
+        self._primary_tl_executor.shutdown(wait=True)
         self._tl_executor.shutdown(wait=True)
         self._transcript.close()
         if self._mem_periodic_timer is not None:
@@ -1348,7 +1363,7 @@ class LiveTranslateApp:
                 # Primary is same language; still need to translate extra langs
                 if extra_langs:
                     try:
-                        self._tl_executor.submit(
+                        self._primary_tl_executor.submit(
                             self._translate_subwin_only, original_text, source_lang, extra_langs
                         )
                     except RuntimeError:
@@ -1357,7 +1372,7 @@ class LiveTranslateApp:
                     self._subwin.update_text(original_text, {target_lang: original_text})
         else:
             try:
-                self._tl_executor.submit(
+                self._primary_tl_executor.submit(
                     self._translate_async, msg_id, original_text, source_lang,
                     extra_langs or None,
                 )
@@ -1578,14 +1593,14 @@ class LiveTranslateApp:
             if self._subwin and self._subwin.isVisible():
                 if extra_langs:
                     try:
-                        self._tl_executor.submit(self._translate_subwin_only, original_text, source_lang, extra_langs)
+                        self._primary_tl_executor.submit(self._translate_subwin_only, original_text, source_lang, extra_langs)
                     except RuntimeError:
                         pass
                 else:
                     self._subwin.update_text(original_text, {target_lang: original_text})
         else:
             try:
-                self._tl_executor.submit(self._translate_async, msg_id, original_text, source_lang, extra_langs or None)
+                self._primary_tl_executor.submit(self._translate_async, msg_id, original_text, source_lang, extra_langs or None)
             except RuntimeError:
                 log.warning("Translation executor shut down, skipping")
     def _process_interim_final(self, speech_segment):

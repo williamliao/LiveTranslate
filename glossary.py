@@ -71,16 +71,49 @@ class Glossary:
 
         return words
 
+    def match(self, text):
+        """Longest non-overlapping normalized spans; each term is emitted once."""
+        text = norm(text)
+        candidates = []
+        for index, (source, target, aliases) in enumerate(self.terms):
+            seen = set()
+            for word in (source, *aliases):
+                key = norm(word)
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                start = 0
+                while True:
+                    pos = text.find(key, start)
+                    if pos < 0:
+                        break
+                    end = pos + len(key)
+                    # Latin-only names must not match inside a larger ASCII word.
+                    def ascii_word(c):
+                        return c.isascii() and (c.isalnum() or c == '_')
+                    if not ((ascii_word(key[0]) and pos and ascii_word(text[pos - 1])) or
+                            (ascii_word(key[-1]) and end < len(text) and ascii_word(text[end]))):
+                        candidates.append((pos, end, index, word, word == source))
+                    start = pos + 1
+        # Longer match wins. Equal spans prefer canonical names, then file order.
+        candidates.sort(key=lambda x: (-(x[1]-x[0]), x[0], not x[4], x[2]))
+        occupied = []
+        groups = {}
+        for pos, end, index, word, _ in candidates:
+            if any(pos < b and a < end for a, b in occupied):
+                continue
+            occupied.append((pos, end))
+            if index not in groups:
+                groups[index] = (end-pos, self.terms[index][0], self.terms[index][1], [])
+            hits = groups[index][3]
+            if word not in hits:
+                hits.append(word)
+        return list(groups.values())[:self.max_matches]
+
     def prompt(self, text, source_language, target_language):
         if not self.enabled or not self.tl_enabled or source_language != self.source_language or target_language not in self.target_languages:
             return ''
-        text = norm(text)
-        matches = []
-        for source, target, aliases in self.terms:
-            hits = [x for x in (source, *aliases) if norm(x) in text]
-            if hits:
-                matches.append((max(map(len, hits)), source, target, hits))
-        matches.sort(key=lambda x: -x[0])
+        matches = self.match(text)
         if not matches or not self.max_matches:
             return ''
         log.debug(

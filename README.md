@@ -228,6 +228,14 @@ Merge this into the existing `translation` section rather than replacing it. Res
 
 An optional independent [Qwen3-ASR server](servers/qwen_asr/README.md) supports both LiveTranslate raw PCM and OpenAI-style multipart transcription. It reuses the existing Remote ASR protocol without adding dependencies to the main environment. Context is disabled by default.
 
+## V1.3: ordered translation, glossary and ASR metrics
+
+- Main subtitle jobs run FIFO on a dedicated single-worker executor. Extra-language requests retain their independent parallel pool. Slow requests can increase queued subtitle delay; ASR itself remains independent.
+- Glossary matching prefers longer non-overlapping normalized spans and canonical names on ties. Separate occurrences remain eligible. ASR hotwords are unchanged.
+- History skips explicitly incomplete or malformed JSON completions and clears on target-language changes. Historical translations remain fallible. Optional `translation.history_mode: source_only` (default `paired`) removes translated history from the prompt. Restart after editing. Unknown finish reasons are not cached; missing finish reasons are accepted for compatibility.
+- Every 20 completed ASR calls, the log reports a rolling 100-call mean, nearest-rank P95, aggregate real-time factor (client elapsed / audio duration), no-result count and cumulative raised errors, grouped by engine type. Empty results may include remote transport failures; this is not GPU-only timing.
+- Optional Qwen3-ASR context remains disabled. No change to the remote wire protocol, model, or Python environment.
+
 ## Architecture
 
 ```text

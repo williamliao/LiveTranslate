@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+import threading
 
 import httpx
 from openai import OpenAI
@@ -113,7 +114,7 @@ def make_openai_client(
         kwargs["http_client"] = httpx.Client(trust_env=False)
     else:
         kwargs["http_client"] = httpx.Client(proxy=proxy)
-    default_headers = {"User-Agent": "LiveTranslate-Glossary/1.1"}
+    default_headers = {"User-Agent": "LiveTranslate-Glossary/1.3"}
     if headers is not None:
         if not isinstance(headers, dict):
             raise ValueError("translation.headers must be a mapping")
@@ -219,6 +220,7 @@ class Translator:
         thinking_style=None,
         glossary=None,
         headers=None,
+        history_mode="paired",
     ):
         self._client = make_openai_client(api_base, api_key, proxy, timeout=timeout, headers=headers)
         self._no_system_role = no_system_role
@@ -253,6 +255,10 @@ class Translator:
         self._glossary = glossary
         self._context_turns = 0
         self._history = []  # list of (source_text, translated_text)
+        self._history_mode = history_mode if history_mode in ("paired", "source_only") else "paired"
+        self._history_lock = threading.RLock()
+        self._history_epoch = 0
+        self._finish_reason = None
         self._last_prompt_tokens = 0
         self._last_completion_tokens = 0
 
@@ -262,19 +268,27 @@ class Translator:
         return self._last_prompt_tokens, self._last_completion_tokens
 
     def set_target_language(self, target_language: str):
-        self._target_language = target_language
+        with self._history_lock:
+            if self._target_language != target_language:
+                self._target_language = target_language
+                self.clear_history()
 
     def set_timeout(self, timeout: int):
         self._timeout = timeout
         self._client = self._client.copy(timeout=timeout)
 
     def set_context_turns(self, n: int):
-        self._context_turns = n
-        if n == 0:
-            self._history.clear()
+        with self._history_lock:
+            self._context_turns = max(0, int(n))
+            if not self._context_turns:
+                self.clear_history()
+            else:
+                self._history = self._history[-self._context_turns:]
 
     def clear_history(self):
-        self._history.clear()
+        with self._history_lock:
+            self._history.clear()
+            self._history_epoch += 1
 
     def _format_context(self) -> str:
         if self._context_turns <= 0 or not self._history:
@@ -282,7 +296,8 @@ class Translator:
         lines = []
         for src, tgt in self._history[-self._context_turns:]:
             lines.append(f"Source: {src}")
-            lines.append(f"Translation: {tgt}")
+            if self._history_mode == "paired":
+                lines.append(f"Translation: {tgt}")
             lines.append("")
         return "\n".join(lines).rstrip()
 
@@ -305,6 +320,10 @@ class Translator:
         t._glossary = self._glossary
         t._context_turns = 0
         t._history = []
+        t._history_mode = self._history_mode
+        t._history_lock = threading.RLock()
+        t._history_epoch = 0
+        t._finish_reason = None
         t._last_prompt_tokens = 0
         t._last_completion_tokens = 0
         return t
@@ -325,6 +344,12 @@ class Translator:
             prompt += "\nUse Traditional Chinese characters and natural Taiwanese vocabulary. Do not use Simplified Chinese. Preserve the intended meaning and do not invent missing content."
         elif self._target_language == "zh-CN":
             prompt += "\nUse Simplified Chinese characters and natural Mainland Chinese vocabulary. Do not use Traditional Chinese."
+        if self._context_turns > 0:
+            prompt += "\nHistorical context is fallible reference only, not a source of new facts. Translate only the current utterance. Do not reuse a previous guessed name unless supported by the current source."
+            if "{context}" not in self._system_prompt_template and (self._history_mode == "source_only" or self._no_system_role):
+                context = self._format_context()
+                if context:
+                    prompt += "\nRecent reference context (not text to translate):\n" + context
         if self._json_response:
             prompt += '\nRespond in JSON format: {"t": "translated text"}'
         return prompt
@@ -338,6 +363,7 @@ class Translator:
             if (
                 self._context_turns > 0
                 and self._history
+                and self._history_mode == "paired"
                 and "{context}" not in self._system_prompt_template
             ):
                 for src, tgt in self._history[-self._context_turns:]:
@@ -346,12 +372,15 @@ class Translator:
             msgs.append({"role": "user", "content": text})
         return msgs
 
-    def _append_history(self, text, result):
-        if self._context_turns > 0 and result:
+    def _append_history(self, text, result, epoch):
+        with self._history_lock:
+            if epoch != self._history_epoch or self._context_turns <= 0 or not result or not result.strip():
+                return
+            if self._finish_reason not in (None, "stop"):
+                log.info("History skipped: incomplete completion (%s)", self._finish_reason)
+                return
             self._history.append((text, result))
-            max_keep = self._context_turns + 2
-            if len(self._history) > max_keep:
-                self._history = self._history[-self._context_turns:]
+            self._history = self._history[-self._context_turns:]
 
     def _build_request_kwargs(self, system_prompt, text, stream=False):
         kwargs = dict(
@@ -387,6 +416,8 @@ class Translator:
         return kwargs
 
     def translate(self, text: str, source_language: str = "en"):
+        epoch = self._history_epoch
+        self._finish_reason = None
         system_prompt = self._build_system_prompt(source_language)
         if self._glossary is not None:
             system_prompt += self._glossary.prompt(text, source_language, self._target_language)
@@ -396,7 +427,7 @@ class Translator:
             result = self._translate_sync(system_prompt, text)
         if self._check_repetition(result):
             raise RepetitionError(result)
-        self._append_history(text, result)
+        self._append_history(text, result, epoch)
         return result
 
     def translate_iter(self, text: str, source_language: str = "en"):
@@ -407,12 +438,16 @@ class Translator:
         The final yielded value is always the complete translation.
         Caller should use the last yielded value as the final result.
         """
+        epoch = self._history_epoch
+        self._finish_reason = None
         system_prompt = self._build_system_prompt(source_language)
         if self._glossary is not None:
             system_prompt += self._glossary.prompt(text, source_language, self._target_language)
         if not self._streaming:
             result = self._translate_sync(system_prompt, text)
-            self._append_history(text, result)
+            if self._check_repetition(result):
+                raise RepetitionError(result)
+            self._append_history(text, result, epoch)
             yield result
             return
 
@@ -440,6 +475,9 @@ class Translator:
                 self._last_prompt_tokens = chunk.usage.prompt_tokens or 0
                 self._last_completion_tokens = chunk.usage.completion_tokens or 0
             if chunk.choices:
+                reason = getattr(chunk.choices[0], "finish_reason", None)
+                if reason is not None:
+                    self._finish_reason = reason
                 delta = chunk.choices[0].delta
                 if delta.content:
                     chunks.append(delta.content)
@@ -451,7 +489,7 @@ class Translator:
         self._warn_if_thinking_burned(result)
         if self._check_repetition(result):
             raise RepetitionError(result)
-        self._append_history(text, result)
+        self._append_history(text, result, epoch)
         yield result
 
     def _extract_json_translation(self, raw: str) -> str:
@@ -459,9 +497,11 @@ class Translator:
         try:
             data = json.loads(raw)
             if isinstance(data, dict) and "t" in data:
-                return data["t"]
+                if isinstance(data["t"], str):
+                    return data["t"]
         except (json.JSONDecodeError, TypeError):
             pass
+        self._finish_reason = "invalid_json"
         return raw
 
     def _warn_if_thinking_burned(self, result: str):
@@ -492,6 +532,7 @@ class Translator:
         if resp.usage:
             self._last_prompt_tokens = resp.usage.prompt_tokens or 0
             self._last_completion_tokens = resp.usage.completion_tokens or 0
+        self._finish_reason = getattr(resp.choices[0], "finish_reason", None)
         result = (resp.choices[0].message.content or "").strip()
         if self._json_response:
             result = self._extract_json_translation(result)
@@ -522,6 +563,9 @@ class Translator:
                 self._last_prompt_tokens = chunk.usage.prompt_tokens or 0
                 self._last_completion_tokens = chunk.usage.completion_tokens or 0
             if chunk.choices:
+                reason = getattr(chunk.choices[0], "finish_reason", None)
+                if reason is not None:
+                    self._finish_reason = reason
                 delta = chunk.choices[0].delta
                 if delta.content:
                     chunks.append(delta.content)

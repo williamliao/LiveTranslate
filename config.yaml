@@ -33,6 +33,8 @@ asr:
   whisper_pad_seconds: 0.5
 
 translation:
+  history_mode: "source_only"
+  
   # OpenAI-compatible API settings
   api_base: "http://127.0.0.1:1234/v1"
   api_key: "sk-lm-tHzDfNGm:dgxlip7eebn3HIMxivqN"
@@ -43,7 +45,7 @@ translation:
   source_language: "auto"
   # Optional HTTP headers for translation requests (restart after editing).
   headers:
-    User-Agent: "LiveTranslate-Glossary/1.2"
+    User-Agent: "LiveTranslate-Glossary/1.3"
     x-bf-lh-app: "LiveTranslate"
     x-bf-lh-task: "Translation"
   # Context window size (number of recent translations to include)
