@@ -236,6 +236,25 @@ An optional independent [Qwen3-ASR server](servers/qwen_asr/README.md) supports 
 - Every 20 completed ASR calls, the log reports a rolling 100-call mean, nearest-rank P95, aggregate real-time factor (client elapsed / audio duration), no-result count and cumulative raised errors, grouped by engine type. Empty results may include remote transport failures; this is not GPU-only timing.
 - Optional Qwen3-ASR context remains disabled. No change to the remote wire protocol, model, or Python environment.
 
+## V1.4: Japanese glossary normalization and live reload
+
+- Translation matching now treats ordinary hiragana and katakana as equivalent by default (NFKC + casefold + kana folding), while preserving configured target spellings.
+- Honorific variants (`ちゃん`, `さん`, `先輩`) are derived only from already-declared suffixed terms; no bare nickname is automatically generated. Set `honorifics: false` on a JSON term to opt out.
+- Exact declared aliases take priority over derived aliases. Ambiguous aliases with different targets are logged and skipped.
+- Active JSON files are checked at most once per second during matching. A failed reload retains the last valid snapshot. Editing YAML, changing the active file list, or updating a running ASR worker's hotwords still requires restart/reinitialization.
+- Optional experimental kana substitution matching is disabled by default. It requires both `fuzzy_kana: true` and `fuzzy: true` on an individual JSON term. It only considers complete kana runs of at least five characters and one substitution, never insertion/deletion or acoustic similarity. Exact hits take priority. Do not enable broadly.
+
+Optional settings (merge into the existing `glossary.translation` mapping):
+
+```yaml
+    kana_equivalence: true
+    expand_honorifics: true
+    auto_reload: true
+    fuzzy_kana: false
+```
+
+The existing glossary JSON schema and target languages remain supported. The generated variants and fuzzy matches are never sent as ASR hotwords. No new dependencies are required.
+
 ## Architecture
 
 ```text
