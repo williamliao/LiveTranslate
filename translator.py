@@ -111,6 +111,11 @@ def make_openai_client(
         kwargs["http_client"] = httpx.Client(trust_env=False)
     else:
         kwargs["http_client"] = httpx.Client(proxy=proxy)
+    kwargs["default_headers"] = {
+        "User-Agent": "LiveTranslate-Glossary/1.0",
+        "x-bf-lh-app": "LiveTranslate",
+        "x-bf-lh-task": "Translation",
+    }
     return OpenAI(**kwargs)
 
 
