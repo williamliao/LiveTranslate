@@ -4,6 +4,8 @@ Real-time audio translation using WASAPI loopback + faster-whisper + LLM.
 """
 
 import sys
+import truststore
+truststore.inject_into_ssl()
 import signal
 import logging
 import threading
