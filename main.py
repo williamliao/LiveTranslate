@@ -309,6 +309,7 @@ class LiveTranslateApp:
                 "asr_device",
                 "whisper_model_size",
                 "funasr_model",
+                "remote_asr_url",
                 "hub",
             )
         ):
@@ -441,7 +442,10 @@ class LiveTranslateApp:
         if config.get("engine_type") == "remote-whisper":
             from asr_remote import RemoteASREngine
 
-            url = config.get("remote_asr_url") or "http://127.0.0.1:8765"
+            url = (config.get("remote_asr_url") or "").strip()
+            if not url:
+                raise ValueError("Remote ASR URL is not configured")
+            log.info(f"Connecting to Remote ASR: {url}")
             engine = RemoteASREngine(server_url=url)
             language = config.get("language")
             if language:
@@ -538,9 +542,9 @@ class LiveTranslateApp:
         elif engine_type == "funasr":
             cache_model_key = funasr_model
 
-        remote_asr_url = settings.get(
-            "remote_asr_url",
-            self._config["asr"].get("remote_asr_url", "http://127.0.0.1:8765"),
+        remote_asr_url = (
+            (settings.get("remote_asr_url") or "").strip()
+            or (self._config["asr"].get("remote_asr_url") or "").strip()
         )
 
         compute = self._config["asr"]["compute_type"]
