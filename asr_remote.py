@@ -1,5 +1,8 @@
+import io
 import logging
 import struct
+import time
+import wave
 
 import httpx
 import numpy as np
@@ -8,15 +11,21 @@ log = logging.getLogger("LiveTranslate.ASR.Remote")
 
 
 class RemoteASREngine:
-    """Speech-to-text via remote faster-whisper server.
+    """Speech-to-text via native PCM or OpenAI-compatible ASR.
 
-    Sends raw PCM audio to the server, receives transcription back.
+    A full /v1/audio/transcriptions URL selects the OpenAI protocol.
+    A server base URL retains the legacy PCM protocol.
     Implements the same interface as ASREngine for drop-in replacement.
     """
 
     def __init__(self, server_url="http://127.0.0.1:8765", timeout=30.0):
-        self._url = server_url.rstrip("/") + "/transcribe"
-        self._health_url = server_url.rstrip("/") + "/health"
+        server_url = server_url.strip().rstrip("/")
+        suffix = "/v1/audio/transcriptions"
+        self._openai = server_url.endswith(suffix)
+        base_url = server_url[:-len(suffix)] if self._openai else server_url
+        self._url = server_url if self._openai else base_url + "/transcribe"
+        self._health_url = base_url + "/health"
+        self._model = None
         # trust_env=False bypasses the system / HTTP(S)_PROXY: the URL points
         # straight at a LAN/localhost server, and routing localhost through a proxy
         # returns a non-JSON error page instead of connecting. Bound the connect
@@ -31,10 +40,18 @@ class RemoteASREngine:
             r = self._client.get(self._health_url)
             r.raise_for_status()
             info = r.json()
+            if self._openai:
+                r = self._client.get(base_url + "/v1/models")
+                r.raise_for_status()
+                models = r.json().get("data", [])
+                if len(models) != 1 or not models[0].get("id"):
+                    raise ValueError("Expected one loaded ASR model at /v1/models")
+                self._model = models[0]["id"]
         except Exception as e:
+            self._client.close()
             raise ConnectionError(
                 f"Cannot reach remote ASR server at {server_url}: {e}. "
-                f"Make sure asr_server.py is running and the URL is correct."
+                f"Make sure the ASR server is running and the URL is correct."
             ) from e
         self.server_info = info
         log.info(f"Connected to remote ASR server: {info}")
@@ -84,13 +101,35 @@ class RemoteASREngine:
         if audio.dtype != np.float32:
             audio = audio.astype(np.float32)
 
-        # Build request: [lang_len: uint32][language: bytes][audio: float32 bytes]
-        lang_str = (self.language or "").encode("utf-8")
-        header = struct.pack("<I", len(lang_str)) + lang_str
-        payload = header + audio.tobytes()
-
+        language = self.language
+        started = time.perf_counter()
         try:
-            r = self._client.post(self._url, content=payload)
+            if self._openai:
+                # Convert the pipeline's mono 16 kHz float PCM to PCM16 WAV.
+                pcm = np.clip(audio, -1.0, 1.0)
+                pcm = np.clip(np.rint(pcm * 32768.0), -32768, 32767).astype("<i2")
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as wav:
+                    wav.setnchannels(1)
+                    wav.setsampwidth(2)
+                    wav.setframerate(16000)
+                    wav.writeframes(pcm.tobytes())
+                fields = {
+                    "model": self._model,
+                    "temperature": "0",
+                    "response_format": "json",
+                }
+                if language:
+                    fields["language"] = language
+                r = self._client.post(
+                    self._url, data=fields,
+                    files={"file": ("audio.wav", buf.getvalue(), "audio/wav")},
+                )
+            else:
+                # [lang_len: uint32][language: bytes][audio: float32 bytes]
+                lang_str = (language or "").encode("utf-8")
+                header = struct.pack("<I", len(lang_str)) + lang_str
+                r = self._client.post(self._url, content=header + audio.tobytes())
             r.raise_for_status()
             data = r.json()
         except Exception as e:
@@ -101,10 +140,15 @@ class RemoteASREngine:
         if not text:
             return None
 
-        elapsed = data.get("elapsed", 0)
+        elapsed = data.get("elapsed", time.perf_counter() - started)
         log.debug(f"Remote ASR: {elapsed:.2f}s -> {text[:60]}")
 
-        detected_lang = data.get("language", "unknown")
+        # llama.cpp does not return detected language in its transcript JSON.
+        # Use the explicitly requested language so the pipeline filter works.
+        # In auto mode, report unknown rather than fabricate a detected language.
+        detected_lang = data.get("language") or (
+            language if self._openai and language else "unknown"
+        )
         return {
             "text": text,
             "language": detected_lang,
