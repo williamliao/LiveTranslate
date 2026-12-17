@@ -222,7 +222,7 @@ class Translator:
         headers=None,
         history_mode="paired",
     ):
-        self._client = make_openai_client(api_base, api_key, proxy, timeout=timeout, headers=headers)
+        self._client = make_openai_client(api_base, api_key, proxy, timeout=timeout, headers=headers).copy(max_retries=0)  # LiveTranslate V1.7.0 translation resilience
         self._no_system_role = no_system_role
         if thinking_style is None:
             # Legacy configs only carry the no_think bool
@@ -460,7 +460,9 @@ class Translator:
                 **base_kwargs,
                 stream_options={"include_usage": True},
             )
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "status_code", None) not in (400, 422):
+                raise
             stream = self._client.chat.completions.create(**base_kwargs)
 
         deadline = time.monotonic() + self._timeout
@@ -548,7 +550,9 @@ class Translator:
                 **base_kwargs,
                 stream_options={"include_usage": True},
             )
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "status_code", None) not in (400, 422):
+                raise
             stream = self._client.chat.completions.create(**base_kwargs)
 
         deadline = time.monotonic() + self._timeout

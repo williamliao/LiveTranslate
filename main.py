@@ -46,6 +46,8 @@ from audio_capture import AudioCapture
 from vad_processor import VADProcessor
 from asr_client import ASRClient, ASRWorkerError, ASRWorkerExited, ASRWorkerTimeout
 from translator import Translator, RepetitionError
+from translation_guard import TranslationGuard, submit_live, unavailable
+# LiveTranslate V1.7.0 translation resilience
 from glossary import Glossary
 from v13_metrics import ASRMetrics
 from transcript_writer import TranscriptWriter
@@ -166,6 +168,8 @@ def load_config():
 class LiveTranslateApp:
     def __init__(self, config):
         self._config = config
+        self._translation_guard = TranslationGuard()
+        self._translation_ticket = None
         self._glossary = Glossary(config.get("glossary"), Path(__file__).parent)
         self._running = False
         self._paused = False
@@ -524,6 +528,7 @@ class LiveTranslateApp:
         self._translator.set_context_turns(context_turns)
         self._input_price = model_config.get("input_price", 0)
         self._output_price = model_config.get("output_price", 0)
+        self._translation_guard.reset()
 
     def _switch_asr_engine(self, engine_type: str):
         settings = self._panel.get_settings() if self._panel else {}
@@ -1111,6 +1116,18 @@ class LiveTranslateApp:
                     self._total_completion_tokens * self._output_price) / 1_000_000
         return 0.0
 
+    def _finish_source_only(self, msg_id, text, unavailable_now):
+        self._transcript.finalize_no_translation(msg_id)
+        self._browser.publish(msg_id, text, "", "final")
+        if self._overlay:
+            label = "[Translation paused: service unavailable]" if unavailable_now else ""
+            self._overlay.update_translation(msg_id, label, 0)
+        if self._subwin and self._subwin.isVisible():
+            self._subwin.update_text(text, {})
+
+    def _submit_live_translation(self, fn, *args):
+        return submit_live(self, fn, *args)
+
     def _translate_async(self, msg_id, text, source_lang, extra_langs=None):
         """Translate text and update UI with streaming display."""
         try:
@@ -1123,6 +1140,8 @@ class LiveTranslateApp:
                 self._browser.publish(msg_id, text, partial, "streaming")
                 if self._overlay:
                     self._overlay.update_streaming(msg_id, partial)
+            if self._translation_ticket is not None:
+                self._translation_guard.success(self._translation_ticket)
             tl_ms = (time.perf_counter() - tl_start) * 1000
             self._translate_count += 1
             pt, ct = translator.last_usage
@@ -1157,6 +1176,11 @@ class LiveTranslateApp:
                     msg_id, f"[{t('error_repetition')}]", 0
                 )
         except Exception as e:
+            if unavailable(e):
+                if self._translation_ticket is not None:
+                    self._translation_guard.fail(self._translation_ticket)
+                self._finish_source_only(msg_id, text, True)
+                return
             import openai
             if isinstance(e, (openai.APIConnectionError, openai.APITimeoutError,
                               openai.AuthenticationError, openai.APIStatusError,
@@ -1173,19 +1197,31 @@ class LiveTranslateApp:
         from concurrent.futures import as_completed
 
         def _do_translate(lang):
+            if self._translation_guard.blocked() and not (self._translation_ticket and self._translation_ticket[2]):
+                return lang, None
             translator = self._translator.with_target_language(lang)
             return lang, translator.translate(text, source_lang)
 
         futures = []
+        if self._translation_guard.blocked():
+            extra_langs = sorted(extra_langs)[:1]  # one half-open probe
         for lang in extra_langs:
             futures.append(self._tl_executor.submit(_do_translate, lang))
 
         for future in as_completed(futures):
             try:
                 lang, result = future.result()
+                if result is None:
+                    continue
+                if self._translation_ticket is not None:
+                    self._translation_guard.success(self._translation_ticket)
                 tl_dict[lang] = result
                 log.info(f"Extra translate [{lang}]: {result}")
             except Exception as e:
+                if unavailable(e):
+                    if self._translation_ticket is not None:
+                        self._translation_guard.fail(self._translation_ticket)
+                    continue
                 import openai
                 if isinstance(e, (openai.APIConnectionError, openai.APITimeoutError,
                                   openai.AuthenticationError, openai.APIStatusError,
@@ -1379,7 +1415,7 @@ class LiveTranslateApp:
                 # Primary is same language; still need to translate extra langs
                 if extra_langs:
                     try:
-                        self._primary_tl_executor.submit(
+                        self._submit_live_translation(
                             self._translate_subwin_only, original_text, source_lang, extra_langs
                         )
                     except RuntimeError:
@@ -1388,7 +1424,7 @@ class LiveTranslateApp:
                     self._subwin.update_text(original_text, {target_lang: original_text})
         else:
             try:
-                self._primary_tl_executor.submit(
+                self._submit_live_translation(
                     self._translate_async, msg_id, original_text, source_lang,
                     extra_langs or None,
                 )
@@ -1610,14 +1646,14 @@ class LiveTranslateApp:
             if self._subwin and self._subwin.isVisible():
                 if extra_langs:
                     try:
-                        self._primary_tl_executor.submit(self._translate_subwin_only, original_text, source_lang, extra_langs)
+                        self._submit_live_translation(self._translate_subwin_only, original_text, source_lang, extra_langs)
                     except RuntimeError:
                         pass
                 else:
                     self._subwin.update_text(original_text, {target_lang: original_text})
         else:
             try:
-                self._primary_tl_executor.submit(self._translate_async, msg_id, original_text, source_lang, extra_langs or None)
+                self._submit_live_translation(self._translate_async, msg_id, original_text, source_lang, extra_langs or None)
             except RuntimeError:
                 log.warning("Translation executor shut down, skipping")
     def _process_interim_final(self, speech_segment):
