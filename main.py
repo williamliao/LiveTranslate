@@ -54,6 +54,8 @@ from glossary import Glossary
 from glossary_router import GlossaryRouter, synchronize_profile
 from latency_telemetry import LatencyTelemetry
 from realtime1_provider import Realtime1Provider, enabled as realtime1_enabled, direct_segment, capture_key
+from realtime1_preview import schedule as rt1_schedule, run_preview as rt1_run_preview, invalidate as rt1_invalidate
+# V1.8.2 Realtime1 preview
 # LiveTranslate V1.8.0 Realtime1 direct mode
 # LiveTranslate V1.7.4 latency telemetry
 import contextvars
@@ -1797,6 +1799,9 @@ class LiveTranslateApp:
                 speech_segment = self._vad.process_chunk(chunk)
 
             if speech_segment is None:
+                if self._rt1 is not None:
+                    rt1_schedule(self)
+                    continue
                 # Still accumulating — check for interim ASR
                 if (self._rt1 is None and self._incremental_enabled and self._asr_ready
                         and self._vad._is_speaking):
@@ -1819,6 +1824,7 @@ class LiveTranslateApp:
     def _enqueue_asr(self, seg_type: str, segment):
         item = (seg_type, segment, time.monotonic())
         if self._rt1 is not None and seg_type == "vad_flush":
+            rt1_invalidate(self)
             item += (capture_key(self),)
         try:
             self._asr_queue.put_nowait(item)
@@ -1857,6 +1863,11 @@ class LiveTranslateApp:
             if seg_type == "audio_switch_barrier":
                 self._asr_preview.clear()
                 segment.set()
+                continue
+
+            if seg_type == "rt1_preview":
+                if self._rt1 is not None:
+                    rt1_run_preview(self, item)
                 continue
 
             if seg_type == "vad_flush":

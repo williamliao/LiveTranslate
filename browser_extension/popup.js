@@ -1,3 +1,4 @@
+// V1.8.2 Realtime1 preview
 // V1.8.1 bilingual
 // LiveTranslate V1.8.0 Realtime1 direct mode
 // LiveTranslate V1.7.5 tab isolation
@@ -8,7 +9,7 @@ const msg=s=>el('message').textContent=s;
 
 let ltBackendMetrics={},ltPage={},ltPageTab=null,ltSkip=0,ltPolling=false;
 let ltPipeline='unknown';
-const ltLabels={rt1_queue:'Realtime1 queue',rt1_call:'Realtime1 call',asr_final_queue:'ASR final queue',asr_interim_queue:'ASR preview queue',asr_final:'ASR final call',asr_interim:'ASR preview call',tl_queue:'TL queue',tl_first_text:'TL first text',tl_total:'TL complete',tl_queue_to_final:'TL queue→final',publish_to_dom:'Publish→DOM',dom_update:'DOM update'};
+const ltLabels={rt1_queue:'Realtime1 queue',rt1_call:'Realtime1 call',rt1_preview_queue:'Preview queue',rt1_preview_call:'Preview call',asr_final_queue:'ASR final queue',asr_interim_queue:'ASR preview queue',asr_final:'ASR final call',asr_interim:'ASR preview call',tl_queue:'TL queue',tl_first_text:'TL first text',tl_total:'TL complete',tl_queue_to_final:'TL queue→final',publish_to_dom:'Publish→DOM',dom_update:'DOM update'};
 function ltRender(){const body=el('ltLatencyRows');body.replaceChildren();const all={...ltBackendMetrics,...ltPage};for(const [key,label] of Object.entries(ltLabels)){const row=all[key];if(!row)continue;const tr=document.createElement('tr');for(const value of [label,row.n,row.latest,row.p50,row.p95,row.mean,row.max]){const td=document.createElement('td');td.textContent=typeof value==='number'?String(Math.round(value*10)/10):String(value??'--');if(value===label)td.style.textAlign='left';tr.append(td);}body.append(tr);}el('ltLatencyNote').textContent=`${ltPipeline==='realtime1_bilingual'?'Realtime1 bilingual | ':ltPipeline==='realtime1'?'Realtime1 direct | ':ltPipeline==='cascade'?'ASR + LLM | ':''}Skipped TL: ${ltSkip} | Browser: ${ltPageTab==null?'no captured tab':'captured tab only'}`;}
 async function ltPollPage(){if(ltPolling)return;ltPolling=true;try{const a=await audioRequest('audio-status');ltPageTab=a?.state==='Capturing'?a.tabId:null;ltPage=ltPageTab==null?{}:await request({type:'latency-page',tabId:ltPageTab})||{};}catch{ltPage={};ltPageTab=null;}finally{ltPolling=false;ltRender();}}
 

@@ -1,3 +1,4 @@
+# V1.8.2 Realtime1 preview
 # LiveTranslate V1.8.0 Realtime1 direct mode
 """Bounded local latency statistics. All durations are milliseconds."""
 from collections import deque
@@ -5,7 +6,7 @@ import math
 import threading
 
 KEYS = ('asr_final_queue','asr_interim_queue','asr_final','asr_interim',
-        'tl_queue','tl_first_text','tl_total','tl_queue_to_final','rt1_queue','rt1_call')
+        'tl_queue','tl_first_text','tl_total','tl_queue_to_final','rt1_queue','rt1_call','rt1_preview_queue','rt1_preview_call')
 
 class LatencyTelemetry:
     def __init__(self, capacity=200):
