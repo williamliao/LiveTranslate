@@ -1,3 +1,4 @@
+# LiveTranslate V1.7.3 dynamic glossary
 """Bounded, demand-driven circuit breaker for live translation."""
 import logging
 import threading
@@ -87,6 +88,7 @@ def submit_live(app, fn, *args):
         if primary:
             msg_id, text = args[:2]
             app._finish_source_only(msg_id, text, guard.blocked())
+    route = app._glossary.snapshot()
     ticket = guard.reserve()
     if ticket is None:
         skip()
@@ -98,7 +100,13 @@ def submit_live(app, fn, *args):
                 return
             # The primary method handles UI and errors; its return signals 503.
             app._translation_ticket = ticket
-            fn(*args)
+            with app._glossary.pin(route):
+                # Primary executor serializes histories; clear on session change.
+                if getattr(app, '_last_translation_profile', None) != route.revision:
+                    if app._translator is not None:
+                        app._translator.clear_history()
+                    app._last_translation_profile = route.revision
+                fn(*args)
         finally:
             app._translation_ticket = None
             guard.release(ticket)
