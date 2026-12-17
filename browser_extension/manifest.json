@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "LiveTranslate Browser Subtitle",
+  "version": "1.5.2",
+  "permissions": [
+    "storage",
+    "alarms",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "appearance.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

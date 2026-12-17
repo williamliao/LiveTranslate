@@ -49,6 +49,7 @@ from translator import Translator, RepetitionError
 from glossary import Glossary
 from v13_metrics import ASRMetrics
 from transcript_writer import TranscriptWriter
+from browser_subtitle import BrowserSubtitle
 
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QDialog, QMessageBox
 from PyQt6.QtGui import (
@@ -163,6 +164,7 @@ def load_config():
 class LiveTranslateApp:
     def __init__(self, config):
         self._config = config
+        self._browser = BrowserSubtitle(config.get("browser_subtitle"))
         self._glossary = Glossary(config.get("glossary"), Path(__file__).parent)
         self._running = False
         self._paused = False
@@ -1113,6 +1115,7 @@ class LiveTranslateApp:
             target_lang = translator._target_language
             for partial in translator.translate_iter(text, source_lang):
                 translated = partial
+                self._browser.publish(msg_id, text, partial, "streaming")
                 if self._overlay:
                     self._overlay.update_streaming(msg_id, partial)
             tl_ms = (time.perf_counter() - tl_start) * 1000
@@ -1122,6 +1125,7 @@ class LiveTranslateApp:
             self._total_completion_tokens += ct
             cost = self._compute_cost()
             log.info(f"Translate ({tl_ms:.0f}ms): {translated}")
+            self._browser.publish(msg_id, text, translated, "final")
             if translated:
                 self._transcript.write_translation(msg_id, translated)
             else:
@@ -1203,6 +1207,7 @@ class LiveTranslateApp:
         self._running = True
         self._paused = False
         self._audio.start()
+        self._browser.start()
         self._capture_thread = threading.Thread(
             target=self._capture_loop, daemon=True
         )
@@ -1267,6 +1272,7 @@ class LiveTranslateApp:
             f"asr_calls={self._mem_asr_call_count} outputs={self._asr_count}"
         )
         self._shutdown_asr_worker()
+        self._browser.stop()
         log.info("Pipeline stopped")
 
     def pause(self):
@@ -1336,6 +1342,7 @@ class LiveTranslateApp:
             self._overlay.add_message(
                 msg_id, timestamp, original_text, source_lang, asr_ms
             )
+        self._browser.publish(msg_id, original_text)
         self._transcript.write_original(msg_id, timestamp, original_text)
 
         # Store for subtitle window (translation will be added later)
@@ -1577,6 +1584,7 @@ class LiveTranslateApp:
 
         if self._overlay:
             self._overlay.add_message(msg_id, timestamp, original_text, source_lang, asr_ms)
+        self._browser.publish(msg_id, original_text)
         self._transcript.write_original(msg_id, timestamp, original_text)
 
         self._last_original = original_text
