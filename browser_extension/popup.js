@@ -45,3 +45,5 @@ async function audioCommand(type){if(audioPending)return;audioPending=true;if(la
 el('audioStart').onclick=()=>audioCommand('audio-start');
 el('audioStop').onclick=()=>audioCommand('audio-stop');
 refreshAudio();setInterval(refreshAudio,750);
+
+;document.getElementById('appVersion').textContent = chrome.runtime.getManifest().version;

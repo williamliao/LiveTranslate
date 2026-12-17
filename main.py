@@ -47,6 +47,8 @@ from vad_processor import VADProcessor
 from asr_client import ASRClient, ASRWorkerError, ASRWorkerExited, ASRWorkerTimeout
 from translator import Translator, RepetitionError
 from translation_guard import TranslationGuard, submit_live, unavailable
+from asr_preview import ASRPreview
+# LiveTranslate V1.7.1 ASR preview
 # LiveTranslate V1.7.0 translation resilience
 from glossary import Glossary
 from v13_metrics import ASRMetrics
@@ -170,6 +172,7 @@ class LiveTranslateApp:
         self._config = config
         self._translation_guard = TranslationGuard()
         self._translation_ticket = None
+        self._asr_preview = ASRPreview(lambda *args: self._browser.publish(*args))
         self._glossary = Glossary(config.get("glossary"), Path(__file__).parent)
         self._running = False
         self._paused = False
@@ -1120,8 +1123,7 @@ class LiveTranslateApp:
         self._transcript.finalize_no_translation(msg_id)
         self._browser.publish(msg_id, text, "", "final")
         if self._overlay:
-            label = "[Translation paused: service unavailable]" if unavailable_now else ""
-            self._overlay.update_translation(msg_id, label, 0)
+            self._overlay.update_translation(msg_id, "", 0)
         if self._subwin and self._subwin.isVisible():
             self._subwin.update_text(text, {})
 
@@ -1272,6 +1274,7 @@ class LiveTranslateApp:
 
     def stop(self):
         self._running = False
+        self._asr_preview.clear()
         self._audio.stop()
         if self._capture_thread:
             self._capture_thread.join(timeout=3)
@@ -1318,6 +1321,7 @@ class LiveTranslateApp:
 
     def pause(self):
         self._paused = True
+        self._asr_preview.clear()
         self._interim_active = False
         self._interim_pending = ""
         self._last_interim_samples = 0
@@ -1491,6 +1495,7 @@ class LiveTranslateApp:
     def _do_interim_asr(self) -> bool:
         """Run ASR on current VAD buffer, output complete sentences, trim consumed audio.
         Returns True if any sentences were committed."""
+        preview_ticket = self._asr_preview.ticket()
         with self._vad_lock:
             peek = self._vad.peek_buffer()
         if peek is None:
@@ -1532,6 +1537,11 @@ class LiveTranslateApp:
         sentences = self._split_sentences(full_text, result["language"])
         split_ms = (time.perf_counter() - split_start) * 1000
         if len(sentences) <= 1:
+            # Preview is not a committed sentence: no msg_id, transcript or LLM.
+            lang = result['language']
+            setting = self._panel.get_settings().get('asr_language', self._config['asr'].get('language', 'auto')) if self._panel else self._config['asr'].get('language', 'auto')
+            if self._running and not self._paused and (setting == 'auto' or setting == lang):
+                self._asr_preview.show(preview_ticket, full_text)
             return False
         log.debug(f"Interim split [{result['language']}] ({split_ms:.1f}ms): {len(sentences)} parts -> {sentences}")
 
@@ -1575,6 +1585,7 @@ class LiveTranslateApp:
                 trim_samples = min(min_trim, total_samples // 2)
 
         # Output committed sentences
+        self._asr_preview.clear()
         actually_committed = False
         for sent in complete:
             text = sent.strip()
@@ -1790,10 +1801,12 @@ class LiveTranslateApp:
             seg_type, segment = item
 
             if seg_type == "audio_switch_barrier":
+                self._asr_preview.clear()
                 segment.set()
                 continue
 
             if seg_type == "vad_flush":
+                self._asr_preview.clear()
                 if self._interim_active:
                     self._process_interim_final(segment)
                 else:

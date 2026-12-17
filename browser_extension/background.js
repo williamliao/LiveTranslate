@@ -1,3 +1,4 @@
+// LiveTranslate V1.7.1 ASR preview
 let ws, generation=0, retry, expiry, ports=new Set(), status={connection:'Disconnected',auth:'Not verified',count:0,error:'',latest:null,source:null};
 let enabled=true;
 function update(p){Object.assign(status,p);chrome.action.setBadgeText({text:status.connection==='Connected'?(status.auth==='Verified'?'ON':'WS'):status.error?'!':''}).catch(()=>{});}
@@ -13,7 +14,7 @@ async function connect(){
  try{const s=new WebSocket(`ws://127.0.0.1:${cfg.port}/`);ws=s;
  expiry=setTimeout(()=>{if(g===generation&&s.readyState===WebSocket.CONNECTING){update({error:'Connection timed out'});s.close();}},5000);
  s.onopen=()=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Connected',auth:'Waiting for subtitle',error:''});s.send(JSON.stringify({token:cfg.token}));};
- s.onmessage=e=>{if(g!==generation)return;try{const d=JSON.parse(e.data);if(d.type==='auth_ok'){update({auth:'Verified'});return;}if(d.type==='source_status'){update({source:d});return;}if(d.type!=='subtitle'||!Number.isSafeInteger(d.segment_id)||!Number.isSafeInteger(d.revision))return;update({auth:'Verified',count:status.count+1,latest:d,error:''});if(enabled)broadcast(d);}catch{update({error:'Invalid subtitle message'});}};
+ s.onmessage=e=>{if(g!==generation)return;try{const d=JSON.parse(e.data);if(d.type==='auth_ok'){update({auth:'Verified'});return;}if(d.type==='source_status'){update({source:d});return;}if(d.type!=='subtitle'||!Number.isSafeInteger(d.segment_id)||!Number.isSafeInteger(d.revision))return;if(d.state==='asr_partial'||d.state==='asr_clear'){if(enabled)broadcast(d);return;}update({auth:'Verified',count:status.count+1,latest:d,error:''});if(enabled)broadcast(d);}catch{update({error:'Invalid subtitle message'});}};
  s.onerror=()=>{if(g===generation)update({error:'WebSocket failed; check server port and configured Origin'});};
  s.onclose=e=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Disconnected',auth:'Not verified',source:null,error:e.code===1008?'Authentication rejected (check token)':status.error||`Connection closed (${e.code})`});broadcast({type:'reset'});retry=setTimeout(connect,2000);};
  }catch(e){update({connection:'Disconnected',error:e.message});retry=setTimeout(connect,2000);}
