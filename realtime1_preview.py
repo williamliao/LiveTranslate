@@ -63,7 +63,8 @@ def run_preview(app, item):
         return
     started = time.perf_counter()
     try:
-        result = app._rt1.translate(audio, preview=True)
+        hints, revision = app._rt1.glossary_hints.build(app, key, preview=True)
+        result = app._rt1.translate(audio, preview=True, hints=hints)
     except (ValueError, TypeError):
         return
     finally:
@@ -71,4 +72,5 @@ def run_preview(app, item):
     if result and valid():
         text, _, pt, ct = result
         # No transcript, final segment ID, or legacy translation request.
-        app._asr_preview.show(ticket, text)
+        if app._asr_preview.show(ticket, text):
+            app._rt1.glossary_hints.remember(key, revision, text)

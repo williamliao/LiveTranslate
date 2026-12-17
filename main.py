@@ -203,6 +203,7 @@ class LiveTranslateApp:
         self._browser.glossary_router = self._glossary
         self._latency = LatencyTelemetry()
         self._browser.latency = self._latency
+        self._browser.rt1_glossary_hints = self._rt1.glossary_hints if self._rt1 else None  # V1.8.3 Realtime1 glossary
         self._browser.pipeline_mode = ("realtime1_bilingual" if self._rt1.bilingual else "realtime1") if self._rt1 else "cascade"  # V1.8.1 bilingual
         self._vad = VADProcessor(
             sample_rate=config["audio"]["sample_rate"],

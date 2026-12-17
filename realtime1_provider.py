@@ -10,6 +10,7 @@ import time
 import wave
 
 import numpy as np
+from realtime1_glossary import GlossaryHints
 
 log = logging.getLogger('LiveTranslate.Realtime1')
 MODEL = 'Realtime1-Mini-Thinker-Q4_K_M'
@@ -44,10 +45,10 @@ def wav_bytes(audio):
     return out.getvalue()
 
 
-def request_body(audio, bilingual=False, preview=False):
+def request_body(audio, bilingual=False, preview=False, hints=""):
     return dict(model=MODEL, messages=[{'role':'user','content':[
         {'type':'input_audio','input_audio':{'data':base64.b64encode(wav_bytes(audio)).decode('ascii'),'format':'wav'}},
-        {'type':'text','text':PREVIEW_PROMPT if preview else BILINGUAL_PROMPT if bilingual else PROMPT}]}], temperature=0, max_tokens=128 if preview else 1024 if bilingual else 512,
+        {'type':'text','text':(PREVIEW_PROMPT if preview else BILINGUAL_PROMPT if bilingual else PROMPT) + hints}]}], temperature=0, max_tokens=128 if preview else 1024 if bilingual else 512,
         stream=False, cache_prompt=False, chat_template_kwargs={'enable_thinking':False})
 
 
@@ -97,6 +98,7 @@ def parse_bilingual(text):
 class Realtime1Provider:
     def __init__(self, clock=time.monotonic, port=18010, timeout=10, bilingual=None):
         self.bilingual = os.environ.get("LT_REALTIME1_BILINGUAL", "1") != "0" if bilingual is None else bilingual
+        self.glossary_hints = GlossaryHints()
         self.clock = clock
         self.port = port  # fixed production port; override only for local tests
         self.timeout = timeout
@@ -112,10 +114,10 @@ class Realtime1Provider:
         self.until = self.clock() + delay
         log.warning('Realtime1 unavailable (%s); new-segment probe after %ss', code, delay)
 
-    def translate(self, audio, preview=False):
+    def translate(self, audio, preview=False, hints=""):
         if self.blocked() or (preview and self.failures):
             return None
-        body = json.dumps(request_body(audio, self.bilingual, preview), ensure_ascii=False).encode('utf-8')
+        body = json.dumps(request_body(audio, self.bilingual, preview, hints), ensure_ascii=False).encode('utf-8')
         headers = {'Content-Type':'application/json', 'Accept':'application/json'}
         key = os.environ.get('LT_REALTIME1_API_KEY', '')
         if key:
@@ -188,7 +190,8 @@ def direct_segment(app, audio, queued=None, key=None):
         return
     started = time.perf_counter()
     try:
-        result = app._rt1.translate(audio)
+        hints, revision = app._rt1.glossary_hints.build(app, current)
+        result = app._rt1.translate(audio, hints=hints)
     except (ValueError, TypeError) as exc:
         log.warning('Realtime1 rejected audio: %s', type(exc).__name__)
         app._latency.skip()
@@ -205,6 +208,7 @@ def direct_segment(app, audio, queued=None, key=None):
     if not app._running or app._paused or capture_key(app) != current or app._audio.wanted() is not None:
         app._latency.skip()
         return
+    app._rt1.glossary_hints.remember(current, revision, original)
     from datetime import datetime
     app._msg_id += 1
     msg_id = app._msg_id

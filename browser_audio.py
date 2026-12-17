@@ -186,6 +186,9 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                     if self.latency is not None:
                         snap["latency"] = self.latency.snapshot()
                     snap["pipeline_mode"] = getattr(self, "pipeline_mode", "cascade")
+                    hints = getattr(self, "rt1_glossary_hints", None)  # V1.8.3 Realtime1 glossary
+                    if hints is not None and self.glossary_router is not None:
+                        snap["rt1_glossary_hints"] = hints.status(self.glossary_router.snapshot().revision)
                     await ws.send(json.dumps({'type':'source_status', **snap}))
                 try: await asyncio.wait_for(ws.wait_closed(), 1)
                 except asyncio.TimeoutError: continue
