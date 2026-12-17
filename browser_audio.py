@@ -1,3 +1,4 @@
+# LiveTranslate V1.7.4 latency telemetry
 # LiveTranslate V1.7.3 dynamic glossary
 """Optional tab audio input, using the existing authenticated loopback server."""
 import asyncio
@@ -98,6 +99,7 @@ class BrowserAudioSubtitle(BrowserSubtitle):
         self.capture = capture
         self.source = source
         self.glossary_router = None
+        self.latency = None
 
     async def _handler(self, ws):
         if ws.request.path != '/audio':
@@ -180,6 +182,8 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                     snap = await asyncio.to_thread(self.source.snapshot)
                     if self.glossary_router is not None:
                         snap.update(self.glossary_router.status())
+                    if self.latency is not None:
+                        snap["latency"] = self.latency.snapshot()
                     await ws.send(json.dumps({'type':'source_status', **snap}))
                 try: await asyncio.wait_for(ws.wait_closed(), 1)
                 except asyncio.TimeoutError: continue

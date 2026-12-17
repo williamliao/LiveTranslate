@@ -1,3 +1,4 @@
+# LiveTranslate V1.7.4 latency telemetry
 """Optional loopback-only subtitle broadcast; no audio or model access."""
 import asyncio
 import hmac
@@ -81,7 +82,7 @@ class BrowserSubtitle:
         revision = self.rows.get(sid, 0) + 1
         self.rows[sid] = revision
         while len(self.rows) > 128: self.rows.popitem(last=False)
-        broadcast(self.clients, json.dumps(dict(type='subtitle', segment_id=sid, revision=revision, source=source, translation=translation, state=state), ensure_ascii=False))
+        broadcast(self.clients, json.dumps(dict(type='subtitle', segment_id=sid, revision=revision, source=source, translation=translation, state=state, published_ms=time.time_ns() // 1_000_000), ensure_ascii=False))
 
     def stop(self):
         self.stopping.set()

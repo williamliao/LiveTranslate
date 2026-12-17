@@ -1,7 +1,19 @@
+// LiveTranslate V1.7.4 latency telemetry
 // LiveTranslate V1.7.3 dynamic glossary
 // LiveTranslate V1.7.1 ASR preview
 let ws, generation=0, retry, expiry, ports=new Set(), status={connection:'Disconnected',auth:'Not verified',count:0,error:'',latest:null,source:null};
 let enabled=true;
+
+// Keep measurements local, bounded per reporting tab; never store subtitle text.
+const ltPageMetrics=new Map();
+function ltReceiveMetric(p,m){
+ const id=p.sender?.tab?.id;if(m?.type!=='lt-latency'||!Number.isInteger(id)||!Number.isFinite(m.age)||m.age<0||m.age>60000||!Number.isFinite(m.dom)||m.dom<0||m.dom>60000)return;
+ if(!ltPageMetrics.has(id)){if(ltPageMetrics.size>=32)ltPageMetrics.delete(ltPageMetrics.keys().next().value);ltPageMetrics.set(id,{age:[],dom:[]});}
+ const x=ltPageMetrics.get(id);for(const k of ['age','dom']){x[k].push(m[k]);if(x[k].length>200)x[k].shift();}
+}
+function ltStats(values){if(!values?.length)return null;const a=[...values].sort((x,y)=>x-y),n=a.length;return {n,latest:values[n-1],mean:a.reduce((x,y)=>x+y,0)/n,p50:a[Math.ceil(n*.5)-1],p95:a[Math.ceil(n*.95)-1],max:a[n-1]};}
+function ltPageStats(id){const x=ltPageMetrics.get(id);return x?{publish_to_dom:ltStats(x.age),dom_update:ltStats(x.dom)}:{};}
+
 function update(p){Object.assign(status,p);chrome.action.setBadgeText({text:status.connection==='Connected'?(status.auth==='Verified'?'ON':'WS'):status.error?'!':''}).catch(()=>{});}
 function send(p,d){try{p.postMessage(d);}catch{ports.delete(p);}}
 function broadcast(d){for(const p of ports)send(p,d);}
@@ -17,11 +29,11 @@ async function connect(){
  s.onopen=()=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Connected',auth:'Waiting for subtitle',error:''});s.send(JSON.stringify({token:cfg.token}));};
  s.onmessage=e=>{if(g!==generation)return;try{const d=JSON.parse(e.data);if(d.type==='auth_ok'){update({auth:'Verified'});return;}if(d.type==='source_status'){update({source:d});return;}if(d.type!=='subtitle'||!Number.isSafeInteger(d.segment_id)||!Number.isSafeInteger(d.revision))return;if(d.state==='asr_partial'||d.state==='asr_clear'){if(enabled)broadcast(d);return;}update({auth:'Verified',count:status.count+1,latest:d,error:''});if(enabled)broadcast(d);}catch{update({error:'Invalid subtitle message'});}};
  s.onerror=()=>{if(g===generation)update({error:'WebSocket failed; check server port and configured Origin'});};
- s.onclose=e=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Disconnected',auth:'Not verified',source:null,error:e.code===1008?'Authentication rejected (check token)':status.error||`Connection closed (${e.code})`});broadcast({type:'reset'});retry=setTimeout(connect,2000);};
+ s.onclose=e=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Disconnected',auth:'Not verified',source:null,error:e.code===1008?'Authentication rejected (check token)':status.error||`Connection closed (${e.code})`});ltPageMetrics.clear();broadcast({type:'reset'});retry=setTimeout(connect,2000);};
  }catch(e){update({connection:'Disconnected',error:e.message});retry=setTimeout(connect,2000);}
 }
-chrome.runtime.onConnect.addListener(p=>{if(p.name!=='subtitle'||!p.sender?.tab)return;ports.add(p);send(p,{type:'overlay',enabled});p.onDisconnect.addListener(()=>ports.delete(p));if(!ws||ws.readyState>=2)connect();});
-chrome.runtime.onMessage.addListener((m,s,reply)=>{if(s.tab||s.id!==chrome.runtime.id)return; if(m.type==='status'){reply({...status,tabs:ports.size});return;}if(m.type==='connect'){connect();reply({ok:true});return;}if(m.type==='test'){let n=0;for(const p of ports)if(p.sender?.tab?.id===m.tabId){send(p,{type:'test'});n++;}reply({ok:n>0});return;}});
+chrome.runtime.onConnect.addListener(p=>{if(p.name!=='subtitle'||!p.sender?.tab)return;ports.add(p);send(p,{type:'overlay',enabled});p.onMessage.addListener(m=>ltReceiveMetric(p,m));p.onDisconnect.addListener(()=>{ports.delete(p);ltPageMetrics.delete(p.sender?.tab?.id);});if(!ws||ws.readyState>=2)connect();});
+chrome.runtime.onMessage.addListener((m,s,reply)=>{if(s.tab||s.id!==chrome.runtime.id)return; if(m.type==='status'){reply({...status,tabs:ports.size});return;}if(m.type==='latency-page'){reply(ltPageStats(m.tabId));return;}if(m.type==='connect'){connect();reply({ok:true});return;}if(m.type==='test'){let n=0;for(const p of ports)if(p.sender?.tab?.id===m.tabId){send(p,{type:'test'});n++;}reply({ok:n>0});return;}});
 chrome.storage.onChanged.addListener((changes,area)=>{if(area!=='local')return;if(changes.overlay){enabled=changes.overlay.newValue!==false;broadcast({type:'overlay',enabled});}if(changes.token||changes.port)connect();});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='reconnect'&&(!ws||ws.readyState>=2))connect();});
 chrome.alarms.create('reconnect',{periodInMinutes:.5});connect();

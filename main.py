@@ -52,6 +52,8 @@ from asr_preview import ASRPreview
 # LiveTranslate V1.7.0 translation resilience
 from glossary import Glossary
 from glossary_router import GlossaryRouter, synchronize_profile
+from latency_telemetry import LatencyTelemetry
+# LiveTranslate V1.7.4 latency telemetry
 import contextvars
 # LiveTranslate V1.7.3 dynamic glossary
 from v13_metrics import ASRMetrics
@@ -191,6 +193,8 @@ class LiveTranslateApp:
         )
         self._browser = BrowserAudioSubtitle(config.get("browser_subtitle"), self._audio.browser, self._audio)
         self._browser.glossary_router = self._glossary
+        self._latency = LatencyTelemetry()
+        self._browser.latency = self._latency
         self._vad = VADProcessor(
             sample_rate=config["audio"]["sample_rate"],
             threshold=config["asr"]["vad_threshold"],
@@ -922,6 +926,7 @@ class LiveTranslateApp:
                 self._asr_error_count = 0
                 self._asr_restart_count = 0
         asr_ms = (time.perf_counter() - asr_start) * 1000
+        self._latency.record("asr_interim" if kind == "interim" else "asr_final", asr_ms)
         self._log_mem_after_asr(kind, audio_seconds, asr_ms)
         if self._asr is client:
             self._asr_metrics.record(asr_type, audio_seconds, asr_ms, bool(result))
@@ -1138,17 +1143,26 @@ class LiveTranslateApp:
         """Translate text and update UI with streaming display."""
         try:
             tl_start = time.perf_counter()
+            first_text_ms = None
             translated = None
             translator = self._translator
             target_lang = translator._target_language
             for partial in translator.translate_iter(text, source_lang):
                 translated = partial
+                if first_text_ms is None and partial and partial.strip():
+                    first_text_ms = (time.perf_counter() - tl_start) * 1000
                 self._browser.publish(msg_id, text, partial, "streaming")
                 if self._overlay:
                     self._overlay.update_streaming(msg_id, partial)
             if self._translation_ticket is not None:
                 self._translation_guard.success(self._translation_ticket)
             tl_ms = (time.perf_counter() - tl_start) * 1000
+            if translated and translated.strip():
+                self._latency.record("tl_total", tl_ms)
+                if first_text_ms is not None:
+                    self._latency.record("tl_first_text", first_text_ms)
+                if self._translation_ticket is not None:
+                    self._latency.record("tl_queue_to_final", (time.monotonic() - self._translation_ticket[1]) * 1000)
             self._translate_count += 1
             pt, ct = translator.last_usage
             self._total_prompt_tokens += pt
@@ -1253,6 +1267,7 @@ class LiveTranslateApp:
         self._asr_queue = queue.Queue(maxsize=16)
         self._running = True
         self._paused = False
+        self._latency.clear()
         self._glossary.select('')
         self._audio.start()
         self._browser.start()
@@ -1779,8 +1794,9 @@ class LiveTranslateApp:
             self._enqueue_asr("vad_flush", speech_segment)
 
     def _enqueue_asr(self, seg_type: str, segment):
+        item = (seg_type, segment, time.monotonic())
         try:
-            self._asr_queue.put_nowait((seg_type, segment))
+            self._asr_queue.put_nowait(item)
         except queue.Full:
             try:
                 dropped = self._asr_queue.get_nowait()
@@ -1788,7 +1804,7 @@ class LiveTranslateApp:
             except queue.Empty:
                 pass
             try:
-                self._asr_queue.put_nowait((seg_type, segment))
+                self._asr_queue.put_nowait(item)
             except queue.Full:
                 log.warning("ASR queue still full after drop, skipping segment")
 
@@ -1809,7 +1825,9 @@ class LiveTranslateApp:
             if item is None:
                 break
 
-            seg_type, segment = item
+            seg_type, segment = item[:2]
+            if len(item) == 3:
+                self._latency.record("asr_interim_queue" if seg_type == "interim" else "asr_final_queue", (time.monotonic() - item[2]) * 1000)
 
             if seg_type == "audio_switch_barrier":
                 self._asr_preview.clear()

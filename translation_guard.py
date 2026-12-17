@@ -1,3 +1,4 @@
+# LiveTranslate V1.7.4 latency telemetry
 # LiveTranslate V1.7.3 dynamic glossary
 """Bounded, demand-driven circuit breaker for live translation."""
 import logging
@@ -86,6 +87,7 @@ def submit_live(app, fn, *args):
     primary = getattr(fn, '__name__', '') == '_translate_async'
     def skip():
         if primary:
+            app._latency.skip()
             msg_id, text = args[:2]
             app._finish_source_only(msg_id, text, guard.blocked())
     route = app._glossary.snapshot()
@@ -106,6 +108,8 @@ def submit_live(app, fn, *args):
                     if app._translator is not None:
                         app._translator.clear_history()
                     app._last_translation_profile = route.revision
+                if primary:
+                    app._latency.record("tl_queue", (time.monotonic() - ticket[1]) * 1000)
                 fn(*args)
         finally:
             app._translation_ticket = None
