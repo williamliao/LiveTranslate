@@ -201,7 +201,7 @@ class LiveTranslateApp:
         self._browser.glossary_router = self._glossary
         self._latency = LatencyTelemetry()
         self._browser.latency = self._latency
-        self._browser.pipeline_mode = "realtime1" if self._rt1 else "cascade"
+        self._browser.pipeline_mode = ("realtime1_bilingual" if self._rt1.bilingual else "realtime1") if self._rt1 else "cascade"  # V1.8.1 bilingual
         self._vad = VADProcessor(
             sample_rate=config["audio"]["sample_rate"],
             threshold=config["asr"]["vad_threshold"],
@@ -1287,7 +1287,7 @@ class LiveTranslateApp:
         if self._rt1 is not None:
             self._asr_ready = True
             self._rt1_generation += 1
-            log.info("Realtime1 direct mode enabled: Japanese audio -> zh-TW (127.0.0.1:18010); no legacy ASR/TL calls")
+            log.info("Realtime1 %s mode enabled (127.0.0.1:18010); no legacy ASR/TL calls", "bilingual" if self._rt1.bilingual else "direct")
         self._audio.start()
         self._browser.start()
         self._capture_thread = threading.Thread(
