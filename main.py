@@ -51,6 +51,9 @@ from asr_preview import ASRPreview
 # LiveTranslate V1.7.1 ASR preview
 # LiveTranslate V1.7.0 translation resilience
 from glossary import Glossary
+from glossary_router import GlossaryRouter, synchronize_profile
+import contextvars
+# LiveTranslate V1.7.3 dynamic glossary
 from v13_metrics import ASRMetrics
 from transcript_writer import TranscriptWriter
 from browser_audio import BrowserAudioCapture, BrowserAudioSubtitle
@@ -173,7 +176,7 @@ class LiveTranslateApp:
         self._translation_guard = TranslationGuard()
         self._translation_ticket = None
         self._asr_preview = ASRPreview(lambda *args: self._browser.publish(*args))
-        self._glossary = Glossary(config.get("glossary"), Path(__file__).parent)
+        self._glossary = GlossaryRouter(config.get("glossary"), Path(__file__).parent)
         self._running = False
         self._paused = False
         self._asr_ready = False  # True when ASR model is loaded
@@ -187,6 +190,7 @@ class LiveTranslateApp:
             chunk_duration=config["audio"]["chunk_duration"],
         )
         self._browser = BrowserAudioSubtitle(config.get("browser_subtitle"), self._audio.browser, self._audio)
+        self._browser.glossary_router = self._glossary
         self._vad = VADProcessor(
             sample_rate=config["audio"]["sample_rate"],
             threshold=config["asr"]["vad_threshold"],
@@ -1208,7 +1212,7 @@ class LiveTranslateApp:
         if self._translation_guard.blocked():
             extra_langs = sorted(extra_langs)[:1]  # one half-open probe
         for lang in extra_langs:
-            futures.append(self._tl_executor.submit(_do_translate, lang))
+            futures.append(self._tl_executor.submit(contextvars.copy_context().run, _do_translate, lang))
 
         for future in as_completed(futures):
             try:
@@ -1249,6 +1253,7 @@ class LiveTranslateApp:
         self._asr_queue = queue.Queue(maxsize=16)
         self._running = True
         self._paused = False
+        self._glossary.select('')
         self._audio.start()
         self._browser.start()
         self._capture_thread = threading.Thread(
@@ -1720,9 +1725,15 @@ class LiveTranslateApp:
             ),
             dtype=np.float32,
         )
+        profile_session = None
         while self._running:
             apply_pending_source(self)
+            profile_session = synchronize_profile(self, profile_session)
             item = self._audio.get_audio(timeout=1.0)
+            # A connection may change while waiting for PCM. Never mix sessions.
+            current = self._audio.browser.profile_session() if self._audio.mode else None
+            if current != profile_session:
+                continue
             if item is None:
                 if self._vad._is_speaking and not self._paused:
                     n = self._vad._get_effective_silence_limit() + 1

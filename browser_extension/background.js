@@ -1,3 +1,4 @@
+// LiveTranslate V1.7.3 dynamic glossary
 // LiveTranslate V1.7.1 ASR preview
 let ws, generation=0, retry, expiry, ports=new Set(), status={connection:'Disconnected',auth:'Not verified',count:0,error:'',latest:null,source:null};
 let enabled=true;
@@ -39,8 +40,16 @@ async function audioRequest(m){
    const cfg=await chrome.storage.local.get({token:'',port:8766});
    if(typeof cfg.token!=='string'||!cfg.token)throw Error('Save token first');
    if(!Number.isInteger(cfg.port)||cfg.port<1||cfg.port>65535)throw Error('Invalid port');
+   let channel='';
+   try{const info=await chrome.tabs.sendMessage(tab.id,{type:'lt-channel',url:tab.url});if(typeof info?.channel==='string'&&info.channel.length<=100)channel=info.channel;}catch{}
+   if((await chrome.tabs.get(tab.id)).url!==tab.url)throw Error('Tab changed; start again');
    const streamId=await chrome.tabCapture.getMediaStreamId({targetTabId:tab.id});
-   return await chrome.runtime.sendMessage({target:'audio-offscreen',type:m.type,streamId,tabId:tab.id,tabTitle:tab.title||'Selected tab',cfg:{token:cfg.token,port:cfg.port}});
+   const result=await chrome.runtime.sendMessage({target:'audio-offscreen',type:m.type,streamId,tabId:tab.id,tabTitle:tab.title||'Selected tab',channel,cfg:{token:cfg.token,port:cfg.port}});
+   if(result?.ok){
+    let unchanged=false;try{unchanged=(await chrome.tabs.get(tab.id)).url===tab.url;}catch{}
+    if(!unchanged){await chrome.runtime.sendMessage({target:'audio-offscreen',type:'audio-stop'}).catch(()=>{});throw Error('Tab changed; start again');}
+   }
+   return result;
   }finally{audioBusy=false;}
  }
  return await chrome.runtime.sendMessage({target:'audio-offscreen',type:m.type});

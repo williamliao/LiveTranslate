@@ -1,3 +1,4 @@
+// LiveTranslate V1.7.3 dynamic glossary
 let stream,ctx,ws,node,starting=false,state='Idle',error='',frames=0,rms=0,tabId=null,cancelled=false,received=0,tabTitle="",watchdog=null,lastFrame=0,lastRx=0;
 async function stop(reason=''){
  clearInterval(watchdog);watchdog=null;
@@ -14,7 +15,7 @@ async function start(m){
   if(!cfg||typeof cfg.token!=='string'||!cfg.token)throw Error('Audio configuration missing; save settings first');
   if(!Number.isInteger(cfg.port)||cfg.port<1||cfg.port>65535)throw Error('Invalid audio server port');
   const s=new WebSocket(`ws://127.0.0.1:${cfg.port}/audio`);ws=s;
-  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Audio handshake timed out')),5000);const done=(e)=>{clearTimeout(timer);e?reject(e):resolve();};s.onopen=()=>s.send(JSON.stringify({token:cfg.token}));s.onmessage=e=>{try{if(JSON.parse(e.data).type==='audio_ready')done();}catch{}};s.onerror=()=>done(Error('Audio WebSocket failed'));s.onclose=e=>done(Error(e.reason||`Audio closed ${e.code}`));});
+  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Audio handshake timed out')),5000);const done=(e)=>{clearTimeout(timer);e?reject(e):resolve();};s.onopen=()=>s.send(JSON.stringify({token:cfg.token,channel:m.channel||''}));s.onmessage=e=>{try{if(JSON.parse(e.data).type==='audio_ready')done();}catch{}};s.onerror=()=>done(Error('Audio WebSocket failed'));s.onclose=e=>done(Error(e.reason||`Audio closed ${e.code}`));});
   s.onmessage=e=>{try{const d=JSON.parse(e.data);if(ws===s&&d.type==='audio_stats'&&Number.isSafeInteger(d.frames)){received=d.frames;lastRx=Date.now();}}catch{}};
   s.onclose=e=>{if(ws===s)stop(e.code===1000&&e.reason==='Audio source changed'?'':e.reason||`Audio closed ${e.code}`);};s.onerror=()=>{if(ws===s)stop('Audio connection failed');};
   stream=await navigator.mediaDevices.getUserMedia({audio:{mandatory:{chromeMediaSource:'tab',chromeMediaSourceId:m.streamId}},video:false});

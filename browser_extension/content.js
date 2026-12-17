@@ -1,3 +1,4 @@
+// LiveTranslate V1.7.3 dynamic glossary
 // LiveTranslate V1.7.2 subtitle stabilization
 // LiveTranslate V1.7.1 ASR preview
 let port,retry,host,root,original,translated,timer,latest=-1,revision=-1,enabled=true,dead=false;
@@ -36,3 +37,29 @@ function connect(){if(dead||!valid())return;try{port=chrome.runtime.connect({nam
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.appearance){appearance=normalizeAppearance(changes.appearance.newValue);applyAppearance();}});
 chrome.storage.local.get('appearance').then(s=>{appearance=normalizeAppearance(s.appearance);applyAppearance();}).catch(()=>{});
 document.addEventListener('fullscreenchange',()=>{if(host)mount();});connect();
+
+
+// Only read the selected video's own channel metadata. No title guessing.
+function ltChannel(requestUrl){
+ try{
+  const requested=new URL(requestUrl), current=new URL(location.href);
+  if(requested.origin!=='https://www.youtube.com'||current.origin!==requested.origin||requested.pathname!=='/watch'||current.pathname!=='/watch')return '';
+  const id=requested.searchParams.get('v');if(!id||current.searchParams.get('v')!==id)return '';
+  const watch=[...document.querySelectorAll('ytd-watch-flexy[video-id]')].find(e=>e.getAttribute('video-id')===id);
+  if(!watch)return '';
+  const owner=watch.querySelector('ytd-watch-metadata #owner, ytd-video-owner-renderer');
+  if(!owner)return '';
+  const keys=[];
+  for(const a of owner.querySelectorAll('a[href]')){
+   const u=new URL(a.getAttribute('href'),location.origin);if(u.origin!==current.origin)continue;
+   const p=decodeURIComponent(u.pathname).replace(/\/$/,'');
+   if(/^\/channel\/UC[A-Za-z0-9_-]{22}$/.test(p))keys.push('youtube:'+p.slice(9));
+   else if(/^\/@[\p{L}\p{N}_.-]{3,30}$/u.test(p))keys.push('youtube:'+p.slice(1).toLowerCase());
+  }
+  return keys.find(k=>k.startsWith('youtube:UC'))||keys[0]||'';
+ }catch{return '';}
+}
+chrome.runtime.onMessage.addListener((m,s,reply)=>{
+ if(s.id!==chrome.runtime.id||m?.type!=='lt-channel')return;
+ reply({channel:ltChannel(m.url)});
+});

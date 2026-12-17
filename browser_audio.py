@@ -1,3 +1,4 @@
+# LiveTranslate V1.7.3 dynamic glossary
 """Optional tab audio input, using the existing authenticated loopback server."""
 import asyncio
 import hmac
@@ -7,6 +8,7 @@ import queue
 import threading
 import numpy as np
 from browser_subtitle import BrowserSubtitle
+from glossary_router import channel_key
 
 log = logging.getLogger('LiveTranslate')
 
@@ -23,6 +25,9 @@ class BrowserAudioCapture:
         self._running = False
         self._pending = bytearray()
         self.owner = None
+        self.profile_revision = 0
+        self.profile_ack = -1
+        self.profile_channel = ''
         self.epoch = 0
         self.frames = 0
         self.rms = 0.0
@@ -55,6 +60,17 @@ class BrowserAudioCapture:
         try: return self._queue.get(timeout=timeout), None
         except queue.Empty: return None
 
+    def profile_session(self):
+        with self._lock:
+            if not self._running or self.owner is None:
+                return None
+            return self.profile_revision, self.profile_channel
+
+    def ack_profile(self, revision):
+        with self._lock:
+            if self._running and self.owner is not None and revision == self.profile_revision:
+                self.profile_ack = revision
+
     def snapshot(self):
         with self._lock:
             return {"frames": self.frames, "rms": self.rms, "connected": self.owner is not None}
@@ -81,6 +97,7 @@ class BrowserAudioSubtitle(BrowserSubtitle):
         super().__init__(config)
         self.capture = capture
         self.source = source
+        self.glossary_router = None
 
     async def _handler(self, ws):
         if ws.request.path != '/audio':
@@ -98,9 +115,25 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                 await ws.close(1008, 'Another tab is capturing'); return
             with cap._lock:
                 cap.owner = ws
+                cap.profile_revision += 1
+                profile_revision = cap.profile_revision
+                cap.profile_channel = channel_key(data.get('channel'))
                 epoch = cap.epoch
                 cap.frames = 0
                 cap.rms = 0.0
+            if self.glossary_router is not None:
+                # Wait for capture-thread barrier before allowing new PCM.
+                deadline = asyncio.get_running_loop().time() + 3.5
+                while True:
+                    with cap._lock:
+                        valid = cap._running and cap.epoch == epoch and cap.owner is ws
+                        acknowledged = cap.profile_ack == profile_revision
+                    if not valid:
+                        await ws.close(1000, 'Audio source changed'); return
+                    if acknowledged: break
+                    if asyncio.get_running_loop().time() >= deadline:
+                        await ws.close(1013, 'Glossary boundary busy; start again'); return
+                    await asyncio.sleep(.025)
             await ws.send(json.dumps({'type':'audio_ready'}))
             log.info('Browser audio client authenticated')
             while True:
@@ -127,6 +160,7 @@ class BrowserAudioSubtitle(BrowserSubtitle):
             if cap is not None and cap.owner is ws:
                 with cap._lock:
                     cap.owner = None
+                    cap.profile_channel = ''
                     cap._clear()
                 log.info('Browser audio client disconnected')
 
@@ -144,6 +178,8 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                 if self.source is not None:
                     # Avoid blocking the event loop on a WASAPI switch.
                     snap = await asyncio.to_thread(self.source.snapshot)
+                    if self.glossary_router is not None:
+                        snap.update(self.glossary_router.status())
                     await ws.send(json.dumps({'type':'source_status', **snap}))
                 try: await asyncio.wait_for(ws.wait_closed(), 1)
                 except asyncio.TimeoutError: continue
