@@ -1,3 +1,4 @@
+# LiveTranslate V1.8.0 Realtime1 direct mode
 # LiveTranslate V1.7.4 latency telemetry
 # LiveTranslate V1.7.3 dynamic glossary
 """Optional tab audio input, using the existing authenticated loopback server."""
@@ -184,6 +185,7 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                         snap.update(self.glossary_router.status())
                     if self.latency is not None:
                         snap["latency"] = self.latency.snapshot()
+                    snap["pipeline_mode"] = getattr(self, "pipeline_mode", "cascade")
                     await ws.send(json.dumps({'type':'source_status', **snap}))
                 try: await asyncio.wait_for(ws.wait_closed(), 1)
                 except asyncio.TimeoutError: continue

@@ -53,6 +53,8 @@ from asr_preview import ASRPreview
 from glossary import Glossary
 from glossary_router import GlossaryRouter, synchronize_profile
 from latency_telemetry import LatencyTelemetry
+from realtime1_provider import Realtime1Provider, enabled as realtime1_enabled, direct_segment, capture_key
+# LiveTranslate V1.8.0 Realtime1 direct mode
 # LiveTranslate V1.7.4 latency telemetry
 import contextvars
 # LiveTranslate V1.7.3 dynamic glossary
@@ -175,6 +177,10 @@ def load_config():
 class LiveTranslateApp:
     def __init__(self, config):
         self._config = config
+        self._rt1 = Realtime1Provider() if realtime1_enabled() else None
+        if self._rt1 is not None and config["audio"]["sample_rate"] != 16000:
+            raise ValueError("Realtime1 direct mode requires 16000 Hz audio")
+        self._rt1_generation = 0
         self._translation_guard = TranslationGuard()
         self._translation_ticket = None
         self._asr_preview = ASRPreview(lambda *args: self._browser.publish(*args))
@@ -195,6 +201,7 @@ class LiveTranslateApp:
         self._browser.glossary_router = self._glossary
         self._latency = LatencyTelemetry()
         self._browser.latency = self._latency
+        self._browser.pipeline_mode = "realtime1" if self._rt1 else "cascade"
         self._vad = VADProcessor(
             sample_rate=config["audio"]["sample_rate"],
             threshold=config["asr"]["vad_threshold"],
@@ -501,6 +508,9 @@ class LiveTranslateApp:
             _save_settings(settings)
 
     def _on_model_changed(self, model_config: dict):
+        if self._rt1 is not None:
+            log.info("Realtime1 direct mode: legacy translation model selection ignored")
+            return
         log.info(
             f"Switching translator: {model_config['name']} ({model_config['model']})"
         )
@@ -542,6 +552,11 @@ class LiveTranslateApp:
         self._translation_guard.reset()
 
     def _switch_asr_engine(self, engine_type: str):
+        if self._rt1 is not None:
+            self._asr_ready = True
+            if self._overlay:
+                self._overlay.update_asr_device("Realtime1 direct (18010)")
+            return
         settings = self._panel.get_settings() if self._panel else {}
         engine_type, funasr_model = normalize_asr_engine_selection(
             engine_type, settings.get("funasr_model", self._funasr_model_key)
@@ -1269,6 +1284,10 @@ class LiveTranslateApp:
         self._paused = False
         self._latency.clear()
         self._glossary.select('')
+        if self._rt1 is not None:
+            self._asr_ready = True
+            self._rt1_generation += 1
+            log.info("Realtime1 direct mode enabled: Japanese audio -> zh-TW (127.0.0.1:18010); no legacy ASR/TL calls")
         self._audio.start()
         self._browser.start()
         self._capture_thread = threading.Thread(
@@ -1341,6 +1360,7 @@ class LiveTranslateApp:
 
     def pause(self):
         self._paused = True
+        self._rt1_generation += 1
         self._asr_preview.clear()
         self._interim_active = False
         self._interim_pending = ""
@@ -1357,6 +1377,9 @@ class LiveTranslateApp:
 
     def _process_segment(self, speech_segment):
         """Run ASR + translation on a speech segment. Called from ASR thread and stop()."""
+        if self._rt1 is not None:
+            direct_segment(self, speech_segment)
+            return
         seg_len = len(speech_segment) / 16000
         log.info(f"Speech segment: {seg_len:.1f}s")
 
@@ -1775,7 +1798,7 @@ class LiveTranslateApp:
 
             if speech_segment is None:
                 # Still accumulating — check for interim ASR
-                if (self._incremental_enabled and self._asr_ready
+                if (self._rt1 is None and self._incremental_enabled and self._asr_ready
                         and self._vad._is_speaking):
                     buf_samples = self._vad._speech_samples
                     total_dur = buf_samples / 16000
@@ -1795,6 +1818,8 @@ class LiveTranslateApp:
 
     def _enqueue_asr(self, seg_type: str, segment):
         item = (seg_type, segment, time.monotonic())
+        if self._rt1 is not None and seg_type == "vad_flush":
+            item += (capture_key(self),)
         try:
             self._asr_queue.put_nowait(item)
         except queue.Full:
@@ -1836,6 +1861,12 @@ class LiveTranslateApp:
 
             if seg_type == "vad_flush":
                 self._asr_preview.clear()
+                if self._rt1 is not None:
+                    if len(item) == 4 and item[3] is not None:
+                        direct_segment(self, segment, item[2], item[3])
+                    else:
+                        self._latency.skip()
+                    continue
                 if self._interim_active:
                     self._process_interim_final(segment)
                 else:
@@ -1846,6 +1877,8 @@ class LiveTranslateApp:
                 self._last_interim_check_time = 0.0
                 self._interim_committed_tail = ""
             elif seg_type == "interim":
+                if self._rt1 is not None:
+                    continue
                 self._drain_interim_duplicates()
                 self._do_interim_asr()
                 with self._vad_lock:
