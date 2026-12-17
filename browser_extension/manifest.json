@@ -1,11 +1,13 @@
 {
   "manifest_version": 3,
   "name": "LiveTranslate Browser Subtitle",
-  "version": "1.5.2",
+  "version": "1.6.3",
   "permissions": [
     "storage",
     "alarms",
-    "activeTab"
+    "activeTab",
+    "tabCapture",
+    "offscreen"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"
@@ -28,5 +30,6 @@
       ],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "minimum_chrome_version": "116"
 }

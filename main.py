@@ -49,7 +49,9 @@ from translator import Translator, RepetitionError
 from glossary import Glossary
 from v13_metrics import ASRMetrics
 from transcript_writer import TranscriptWriter
-from browser_subtitle import BrowserSubtitle
+from browser_audio import BrowserAudioCapture, BrowserAudioSubtitle
+from browser_audio_ui import selected_browser_audio, install_audio_menu
+from browser_audio_switch import SwitchableAudio, apply_pending_source
 
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QDialog, QMessageBox
 from PyQt6.QtGui import (
@@ -164,17 +166,20 @@ def load_config():
 class LiveTranslateApp:
     def __init__(self, config):
         self._config = config
-        self._browser = BrowserSubtitle(config.get("browser_subtitle"))
         self._glossary = Glossary(config.get("glossary"), Path(__file__).parent)
         self._running = False
         self._paused = False
         self._asr_ready = False  # True when ASR model is loaded
 
-        self._audio = AudioCapture(
+        browser_audio = selected_browser_audio(config)
+        if browser_audio and not config.get("browser_subtitle", {}).get("enabled", False):
+            raise ValueError("Browser audio requires browser_subtitle.enabled")
+        self._audio = SwitchableAudio(AudioCapture, browser_audio,
             device=config["audio"].get("device"),
             sample_rate=config["audio"]["sample_rate"],
             chunk_duration=config["audio"]["chunk_duration"],
         )
+        self._browser = BrowserAudioSubtitle(config.get("browser_subtitle"), self._audio.browser, self._audio)
         self._vad = VADProcessor(
             sample_rate=config["audio"]["sample_rate"],
             threshold=config["asr"]["vad_threshold"],
@@ -1669,6 +1674,7 @@ class LiveTranslateApp:
             dtype=np.float32,
         )
         while self._running:
+            apply_pending_source(self)
             item = self._audio.get_audio(timeout=1.0)
             if item is None:
                 if self._vad._is_speaking and not self._paused:
@@ -1746,6 +1752,10 @@ class LiveTranslateApp:
                 break
 
             seg_type, segment = item
+
+            if seg_type == "audio_switch_barrier":
+                segment.set()
+                continue
 
             if seg_type == "vad_flush":
                 if self._interim_active:
@@ -1967,6 +1977,7 @@ def main():
 
     pause_action.triggered.connect(on_toggle_pause)
     menu.addAction(pause_action)
+    install_audio_menu(menu, live_trans, config)
     menu.addSeparator()
 
     # --- Show/hide overlay ---
