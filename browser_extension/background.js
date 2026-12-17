@@ -1,8 +1,31 @@
+// LiveTranslate V1.7.5 tab isolation
 // LiveTranslate V1.7.4 latency telemetry
 // LiveTranslate V1.7.3 dynamic glossary
 // LiveTranslate V1.7.1 ASR preview
 let ws, generation=0, retry, expiry, ports=new Set(), status={connection:'Disconnected',auth:'Not verified',count:0,error:'',latest:null,source:null};
 let enabled=true;
+
+// Control messages still broadcast; subtitle payloads follow the selected route.
+let ltCaptureTab=null,ltRouteEpoch=0,ltRoutePolling=false,ltCaptureSuppressed=false;
+function ltRoute(){
+ const s=status.source;
+ if(status.connection!=='Connected'||status.auth!=='Verified'||!s?.running||s.pending)return 'none';
+ if(s.mode==='wasapi')return 'all';
+ if(s.mode==='browser'&&!ltCaptureSuppressed&&Number.isInteger(ltCaptureTab))return ltCaptureTab;
+ return 'none';
+}
+function ltResetRoute(){broadcast({type:'reset'});status.latest=null;ltPageMetrics.clear();}
+function ltSetCapture(id){if(ltCaptureTab!==id){ltCaptureTab=id;ltResetRoute();}}
+function ltInvalidateCapture(suppress=false){if(suppress)ltCaptureSuppressed=true;ltRouteEpoch++;ltSetCapture(null);}
+function ltSendSubtitle(d){const route=ltRoute();if(route==='none')return;for(const p of ports)if(route==='all'||p.sender?.tab?.id===route)send(p,d);}
+function ltSource(s){const old=ltRoute();const prev=status.source;update({source:s});if(s.mode!=='browser'||!s.running||s.pending){ltInvalidateCapture();}if(old!==ltRoute()||prev?.mode!==s.mode)ltResetRoute();if(s.mode==='browser'&&s.running&&!s.pending)void ltRecoverCapture();}
+async function ltRecoverCapture(){
+ if(ltRoutePolling||audioBusy||ltCaptureSuppressed||!status.source?.running||status.source.mode!=='browser'||status.source.pending)return;
+ ltRoutePolling=true;const epoch=ltRouteEpoch;
+ try{const a=await audioRequest({type:'audio-status'});if(epoch===ltRouteEpoch&&!audioBusy&&!ltCaptureSuppressed&&status.connection==='Connected'&&status.source?.mode==='browser'&&status.source.running&&!status.source.pending)ltSetCapture(a?.state==='Capturing'&&Number.isInteger(a.tabId)?a.tabId:null);}
+ catch{if(epoch===ltRouteEpoch)ltSetCapture(null);}finally{ltRoutePolling=false;}
+}
+
 
 // Keep measurements local, bounded per reporting tab; never store subtitle text.
 const ltPageMetrics=new Map();
@@ -18,7 +41,7 @@ function update(p){Object.assign(status,p);chrome.action.setBadgeText({text:stat
 function send(p,d){try{p.postMessage(d);}catch{ports.delete(p);}}
 function broadcast(d){for(const p of ports)send(p,d);}
 async function connect(){
- const g=++generation;clearTimeout(retry);clearTimeout(expiry);if(ws){ws.close();ws=null;}
+ const g=++generation;ltInvalidateCapture();status.source=null;ltResetRoute();clearTimeout(retry);clearTimeout(expiry);if(ws){ws.close();ws=null;}
  const cfg=await chrome.storage.local.get({token:'',port:8766,overlay:true});if(g!==generation)return;
  enabled=cfg.overlay;broadcast({type:'overlay',enabled});
  if(!cfg.token){update({connection:'Disconnected',auth:'Not verified',error:'Save your token first'});return;}
@@ -27,13 +50,13 @@ async function connect(){
  try{const s=new WebSocket(`ws://127.0.0.1:${cfg.port}/`);ws=s;
  expiry=setTimeout(()=>{if(g===generation&&s.readyState===WebSocket.CONNECTING){update({error:'Connection timed out'});s.close();}},5000);
  s.onopen=()=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Connected',auth:'Waiting for subtitle',error:''});s.send(JSON.stringify({token:cfg.token}));};
- s.onmessage=e=>{if(g!==generation)return;try{const d=JSON.parse(e.data);if(d.type==='auth_ok'){update({auth:'Verified'});return;}if(d.type==='source_status'){update({source:d});return;}if(d.type!=='subtitle'||!Number.isSafeInteger(d.segment_id)||!Number.isSafeInteger(d.revision))return;if(d.state==='asr_partial'||d.state==='asr_clear'){if(enabled)broadcast(d);return;}update({auth:'Verified',count:status.count+1,latest:d,error:''});if(enabled)broadcast(d);}catch{update({error:'Invalid subtitle message'});}};
+ s.onmessage=e=>{if(g!==generation)return;try{const d=JSON.parse(e.data);if(d.type==='auth_ok'){update({auth:'Verified'});return;}if(d.type==='source_status'){ltSource(d);return;}if(d.type!=='subtitle'||!Number.isSafeInteger(d.segment_id)||!Number.isSafeInteger(d.revision))return;if(d.state==='asr_partial'||d.state==='asr_clear'){if(enabled)ltSendSubtitle(d);return;}if(ltRoute()==='none')return;update({auth:'Verified',count:status.count+1,latest:d,error:''});if(enabled)ltSendSubtitle(d);}catch{update({error:'Invalid subtitle message'});}};
  s.onerror=()=>{if(g===generation)update({error:'WebSocket failed; check server port and configured Origin'});};
- s.onclose=e=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Disconnected',auth:'Not verified',source:null,error:e.code===1008?'Authentication rejected (check token)':status.error||`Connection closed (${e.code})`});ltPageMetrics.clear();broadcast({type:'reset'});retry=setTimeout(connect,2000);};
+ s.onclose=e=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Disconnected',auth:'Not verified',source:null,error:e.code===1008?'Authentication rejected (check token)':status.error||`Connection closed (${e.code})`});ltInvalidateCapture();ltResetRoute();retry=setTimeout(connect,2000);};
  }catch(e){update({connection:'Disconnected',error:e.message});retry=setTimeout(connect,2000);}
 }
 chrome.runtime.onConnect.addListener(p=>{if(p.name!=='subtitle'||!p.sender?.tab)return;ports.add(p);send(p,{type:'overlay',enabled});p.onMessage.addListener(m=>ltReceiveMetric(p,m));p.onDisconnect.addListener(()=>{ports.delete(p);ltPageMetrics.delete(p.sender?.tab?.id);});if(!ws||ws.readyState>=2)connect();});
-chrome.runtime.onMessage.addListener((m,s,reply)=>{if(s.tab||s.id!==chrome.runtime.id)return; if(m.type==='status'){reply({...status,tabs:ports.size});return;}if(m.type==='latency-page'){reply(ltPageStats(m.tabId));return;}if(m.type==='connect'){connect();reply({ok:true});return;}if(m.type==='test'){let n=0;for(const p of ports)if(p.sender?.tab?.id===m.tabId){send(p,{type:'test'});n++;}reply({ok:n>0});return;}});
+chrome.runtime.onMessage.addListener((m,s,reply)=>{if(s.tab||s.id!==chrome.runtime.id)return; if(m.type==='status'){reply({...status,tabs:ports.size,subtitleRoute:ltRoute()});return;}if(m.type==='latency-page'){reply(ltPageStats(m.tabId));return;}if(m.type==='connect'){connect();reply({ok:true});return;}if(m.type==='test'){let n=0;for(const p of ports)if(p.sender?.tab?.id===m.tabId){send(p,{type:'test'});n++;}reply({ok:n>0});return;}});
 chrome.storage.onChanged.addListener((changes,area)=>{if(area!=='local')return;if(changes.overlay){enabled=changes.overlay.newValue!==false;broadcast({type:'overlay',enabled});}if(changes.token||changes.port)connect();});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='reconnect'&&(!ws||ws.readyState>=2))connect();});
 chrome.alarms.create('reconnect',{periodInMinutes:.5});connect();
@@ -42,9 +65,9 @@ let audioBusy=false;
 async function audioRequest(m){
  const contexts=await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[chrome.runtime.getURL('offscreen.html')]});
  if(m.type==='audio-status'&&!contexts.length)return {state:'Idle',frames:0,rms:0,error:''};
- if(m.type==='audio-stop'&&!contexts.length)return {ok:true};
+ if(m.type==='audio-stop'){ltInvalidateCapture(true);if(!contexts.length)return {ok:true};}
  if(m.type==='audio-start'){
-  if(audioBusy)throw Error('Capture request in progress');audioBusy=true;
+  if(audioBusy)throw Error('Capture request in progress');audioBusy=true;ltCaptureSuppressed=false;ltInvalidateCapture();const startEpoch=ltRouteEpoch;
   try{
    const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id)throw Error('No active tab');
    if(!/^https:\/\/www\.(youtube\.com|twitch\.tv)\//.test(tab.url||''))throw Error('Open YouTube or Twitch first');
@@ -61,6 +84,7 @@ async function audioRequest(m){
     let unchanged=false;try{unchanged=(await chrome.tabs.get(tab.id)).url===tab.url;}catch{}
     if(!unchanged){await chrome.runtime.sendMessage({target:'audio-offscreen',type:'audio-stop'}).catch(()=>{});throw Error('Tab changed; start again');}
    }
+   if(result?.ok&&startEpoch===ltRouteEpoch)ltSetCapture(tab.id);
    return result;
   }finally{audioBusy=false;}
  }
@@ -69,7 +93,14 @@ async function audioRequest(m){
 chrome.runtime.onMessage.addListener((m,s,reply)=>{if(s.id!==chrome.runtime.id||s.tab||m.target!=='audio-worker')return;audioRequest(m).then(reply,e=>reply({ok:false,error:e.message}));return true;});
 
 async function stopNavigatingTab(tabId){
+ if(ltCaptureTab===tabId)ltInvalidateCapture(true);
  try{const a=await audioRequest({type:'audio-status'});if(a.tabId===tabId)await audioRequest({type:'audio-stop'});}catch{}
 }
 chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='loading'||change.url)stopNavigatingTab(id);});
 chrome.tabs.onRemoved.addListener(id=>stopNavigatingTab(id));
+
+// Only accept lifecycle messages from the extension's own offscreen document.
+chrome.runtime.onMessage.addListener((m,s)=>{
+ if(s.id!==chrome.runtime.id||s.tab||s.url!==chrome.runtime.getURL('offscreen.html')||m?.type!=='lt-capture-ended')return;
+ ltInvalidateCapture(true);
+});

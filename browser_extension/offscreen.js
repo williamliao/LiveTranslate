@@ -1,6 +1,9 @@
+// LiveTranslate V1.7.5 tab isolation
 // LiveTranslate V1.7.3 dynamic glossary
 let stream,ctx,ws,node,starting=false,state='Idle',error='',frames=0,rms=0,tabId=null,cancelled=false,received=0,tabTitle="",watchdog=null,lastFrame=0,lastRx=0;
 async function stop(reason=''){
+ chrome.runtime.sendMessage({type:'lt-capture-ended'}).catch(()=>{});
+ state='Stopping';
  clearInterval(watchdog);watchdog=null;
  const socket=ws;ws=null;if(socket)socket.close();
  if(node){node.port.onmessage=null;node.disconnect();node=null;}
