@@ -13,14 +13,14 @@ class ASRPreview:
         with self._lock:
             return self._epoch
 
-    def show(self, ticket, text):
+    def show(self, ticket, text, publisher=None):  # V1.8.5 reliability
         text = text.strip()
         if not text or not any(c.isalnum() for c in text):
             return False
         with self._lock:
             if ticket != self._epoch:
                 return False
-            self._publish(0, text, '', 'asr_partial')
+            (publisher or self._publish)(0, text, '', 'asr_partial')
             self._active = True
             return True
 

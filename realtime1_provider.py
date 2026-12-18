@@ -11,6 +11,7 @@ import wave
 
 import numpy as np
 from realtime1_glossary import GlossaryHints
+from realtime1_reliability import exchange, verify_model, RequestFailure, FormatFailure
 
 log = logging.getLogger('LiveTranslate.Realtime1')
 MODEL = 'Realtime1-Mini-Thinker-Q4_K_M'
@@ -104,6 +105,11 @@ class Realtime1Provider:
         self.timeout = timeout
         self.until = 0.0
         self.failures = 0
+        self.last_reason = None
+        self.preview_until = 0.0
+
+    def preview_blocked(self):
+        return self.blocked() or bool(self.failures) or self.clock() < self.preview_until
 
     def blocked(self):
         return self.clock() < self.until
@@ -115,38 +121,36 @@ class Realtime1Provider:
         log.warning('Realtime1 unavailable (%s); new-segment probe after %ss', code, delay)
 
     def translate(self, audio, preview=False, hints=""):
-        if self.blocked() or (preview and self.failures):
+        self.last_reason = None
+        if self.blocked() or (preview and self.preview_blocked()):
+            self.last_reason = 'cooldown'
             return None
         body = json.dumps(request_body(audio, self.bilingual, preview, hints), ensure_ascii=False).encode('utf-8')
         headers = {'Content-Type':'application/json', 'Accept':'application/json'}
         key = os.environ.get('LT_REALTIME1_API_KEY', '')
         if key:
             headers['Authorization'] = 'Bearer ' + key
-        # No proxy, redirects, retries, model loading, or other destinations.
-        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=min(self.timeout, 2.0) if preview else self.timeout)
+        deadline = time.monotonic() + (min(self.timeout, 2.0) if preview else self.timeout)
         try:
-            conn.request('POST','/v1/chat/completions',body=body,headers=headers)
-            with conn.getresponse() as response:
-                if response.status != 200:
-                    raise RealtimeError('HTTP ' + str(response.status))
-                raw = response.read(1024*1024+1)
-                if len(raw)>1024*1024:
-                    raise RealtimeError('response too large')
-            result = parse_response(raw)
-        except RealtimeError as exc:
+            verify_model(self.port, headers, MODEL, deadline)
+            obj = exchange(self.port, 'POST', '/v1/chat/completions', headers, body, deadline)
+            if not isinstance(obj, dict): raise FormatFailure('invalid_response')
+            if obj.get('model') and obj['model'] != MODEL:
+                raise RequestFailure('wrong_model')
+            result = parse_response(json.dumps(obj))
+        except RequestFailure as exc:
+            self.last_reason = str(exc)
             if preview:
-                log.debug("Realtime1 preview failed: %s", exc.code)
+                self.preview_until = self.clock() + 5.0
             else:
-                self._failure(exc.code)
+                self._failure(self.last_reason)
             return None
-        except (OSError, http.client.HTTPException, ValueError) as exc:
-            if preview:
-                log.debug("Realtime1 preview failed: %s", type(exc).__name__)
-            else:
-                self._failure(type(exc).__name__)
+        except (FormatFailure, RealtimeError):
+            self.failures = 0
+            self.until = 0.0
+            self.last_reason = 'format'
+            log.warning('Realtime1 invalid completion; skipped without service backoff')
             return None
-        finally:
-            conn.close()
         if self.failures:
             log.info('Realtime1 service recovered')
         self.failures = 0
@@ -158,6 +162,7 @@ class Realtime1Provider:
             try:
                 ja, zh = parse_bilingual(text)
             except BilingualFormatError:
+                self.last_reason = 'format'
                 log.warning('Realtime1 bilingual format invalid; skipped segment (no retry)')
                 return None
             return ja, zh, pt, ct
@@ -177,16 +182,16 @@ def direct_segment(app, audio, queued=None, key=None):
         return
     current = capture_key(app)
     if current is None or (key is not None and key != current) or app._audio.wanted() is not None:
-        app._latency.skip()
+        app._latency.skip("stale_session")
         return
     if queued is not None:
         age = time.monotonic() - queued
         app._latency.record('rt1_queue', max(0, age * 1000))
         if age > MAX_QUEUE_AGE:
-            app._latency.skip()
+            app._latency.skip("stale_queue")
             return
     if app._rt1.blocked():
-        app._latency.skip()
+        app._latency.skip("cooldown")
         return
     started = time.perf_counter()
     try:
@@ -194,19 +199,19 @@ def direct_segment(app, audio, queued=None, key=None):
         result = app._rt1.translate(audio, hints=hints)
     except (ValueError, TypeError) as exc:
         log.warning('Realtime1 rejected audio: %s', type(exc).__name__)
-        app._latency.skip()
+        app._latency.skip('invalid_audio')
         return
     ms = (time.perf_counter() - started) * 1000
     app._latency.record('rt1_call', ms)
     if result is None:
-        app._latency.skip()
+        app._latency.skip(app._rt1.last_reason or "unknown")
         return
     original, text, pt, ct = result
     if not text or not any(c.isalnum() for c in text):
         return
     # Don't publish a result from a closed tab, a paused session or a pending switch.
     if not app._running or app._paused or capture_key(app) != current or app._audio.wanted() is not None:
-        app._latency.skip()
+        app._latency.skip("stale_session")
         return
     app._rt1.glossary_hints.remember(current, revision, original)
     from datetime import datetime
@@ -220,7 +225,7 @@ def direct_segment(app, audio, queued=None, key=None):
     if original:
         app._asr_count += 1
         app._transcript.write_original(msg_id, timestamp, original)
-    app._browser.publish(msg_id, original, text, 'final')
+    app._browser.publish_rt1(current, msg_id, original, text, 'final')
     app._transcript.write_translation(msg_id, text)
     if app._overlay:
         app._overlay.add_message(msg_id, timestamp, original, 'ja', 0.0)

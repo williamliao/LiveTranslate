@@ -77,12 +77,12 @@ class BrowserSubtitle:
         except RuntimeError:
             pass
 
-    def _publish(self, sid, source, translation, state):
+    def _publish(self, sid, source, translation, state, capture_session=None):  # V1.8.5 reliability
         from websockets.asyncio.server import broadcast
         revision = self.rows.get(sid, 0) + 1
         self.rows[sid] = revision
         while len(self.rows) > 128: self.rows.popitem(last=False)
-        broadcast(self.clients, json.dumps(dict(type='subtitle', segment_id=sid, revision=revision, source=source, translation=translation, state=state, published_ms=time.time_ns() // 1_000_000), ensure_ascii=False))
+        broadcast(self.clients, json.dumps(dict(type='subtitle', segment_id=sid, revision=revision, source=source, translation=translation, state=state, published_ms=time.time_ns() // 1_000_000, capture_session=capture_session), ensure_ascii=False))
 
     def stop(self):
         self.stopping.set()

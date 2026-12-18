@@ -16,7 +16,7 @@ def invalidate(app):
     app._last_interim_check_time = 0.0
 
 
-def schedule(app):
+def schedule(app, expected_key=None):
     if not app._running or app._paused or not app._incremental_enabled or not app._rt1.bilingual:
         if app._last_interim_samples:
             invalidate(app)
@@ -25,14 +25,16 @@ def schedule(app):
         if app._last_interim_samples:
             invalidate(app)
         return
-    if app._rt1.blocked() or app._rt1.failures or not app._asr_queue.empty():
+    if app._rt1.preview_blocked() or not app._asr_queue.empty():
         return
     key = capture_key(app)
-    if key is None or app._audio.wanted() is not None:
+    if key is None or (expected_key is not None and key != expected_key) or app._audio.wanted() is not None:
         return
     now = time.monotonic()
     interval = max(MIN_INTERVAL, app._interim_interval)
     with app._vad_lock:
+        if app._paused or capture_key(app) != key:
+            return
         samples = app._vad._speech_samples
         if samples < app._last_interim_samples:
             app._last_interim_samples = 0
@@ -59,18 +61,30 @@ def run_preview(app, item):
         return (app._running and not app._paused and app._incremental_enabled
                 and capture_key(app) == key and app._audio.wanted() is None
                 and app._asr_preview.ticket() == ticket and app._asr_queue.empty())
-    if age > MAX_AGE or not valid() or app._rt1.blocked() or app._rt1.failures:
+    if age > MAX_AGE:
+        app._latency.preview_skip("stale_queue")
+        return
+    if not valid():
+        app._latency.preview_skip("stale_or_busy")
+        return
+    if app._rt1.preview_blocked():
+        app._latency.preview_skip("cooldown")
         return
     started = time.perf_counter()
     try:
         hints, revision = app._rt1.glossary_hints.build(app, key, preview=True)
         result = app._rt1.translate(audio, preview=True, hints=hints)
     except (ValueError, TypeError):
+        app._latency.preview_skip("invalid_audio")
         return
     finally:
         app._latency.record('rt1_preview_call', (time.perf_counter() - started) * 1000)
-    if result and valid():
+    if not result:
+        app._latency.preview_skip(app._rt1.last_reason or "unknown")
+    elif not valid():
+        app._latency.preview_skip("stale_session")
+    else:
         text, _, pt, ct = result
         # No transcript, final segment ID, or legacy translation request.
-        if app._asr_preview.show(ticket, text):
+        if app._asr_preview.show(ticket, text, publisher=lambda *args: app._browser.publish_rt1(key, *args)):
             app._rt1.glossary_hints.remember(key, revision, text)

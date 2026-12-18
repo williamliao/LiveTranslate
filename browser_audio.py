@@ -30,6 +30,7 @@ class BrowserAudioCapture:
         self.profile_revision = 0
         self.profile_ack = -1
         self.profile_channel = ''
+        self.capture_session = None  # V1.8.5 reliability
         self.epoch = 0
         self.frames = 0
         self.rms = 0.0
@@ -50,6 +51,8 @@ class BrowserAudioCapture:
         with self._lock:
             self._running = False
             self.epoch += 1
+            self.capture_session = None
+            self.profile_ack = -1
             self._clear()
 
     def _clear(self):
@@ -64,7 +67,7 @@ class BrowserAudioCapture:
 
     def profile_session(self):
         with self._lock:
-            if not self._running or self.owner is None:
+            if not self._running or self.owner is None or self.capture_session is None:
                 return None
             return self.profile_revision, self.profile_channel
 
@@ -118,6 +121,9 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                 await ws.close(1008, 'Another tab is capturing'); return
             with cap._lock:
                 cap.owner = ws
+                import uuid
+                session_id = uuid.uuid4().hex
+                cap.capture_session = session_id
                 cap.profile_revision += 1
                 profile_revision = cap.profile_revision
                 cap.profile_channel = channel_key(data.get('channel'))
@@ -137,7 +143,7 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                     if asyncio.get_running_loop().time() >= deadline:
                         await ws.close(1013, 'Glossary boundary busy; start again'); return
                     await asyncio.sleep(.025)
-            await ws.send(json.dumps({'type':'audio_ready'}))
+            await ws.send(json.dumps({'type':'audio_ready','capture_session':session_id}))
             log.info('Browser audio client authenticated')
             while True:
                 if not cap._running or cap.epoch != epoch:
@@ -164,8 +170,31 @@ class BrowserAudioSubtitle(BrowserSubtitle):
                 with cap._lock:
                     cap.owner = None
                     cap.profile_channel = ''
+                    cap.capture_session = None
                     cap._clear()
                 log.info('Browser audio client disconnected')
+
+    def publish_rt1(self, key, segment_id, source, translation='', state='source'):
+        loop = self.loop
+        if not loop or self.stopping.is_set(): return
+        try:
+            loop.call_soon_threadsafe(self._publish_rt1, key, int(segment_id), str(source or '')[:8192], str(translation or '')[:8192], state)
+        except RuntimeError:
+            pass
+
+    def _publish_rt1(self, key, sid, source, translation, state):
+        valid = getattr(self, 'rt1_valid', None)
+        if not valid or not valid(key) or self.stopping.is_set(): return
+        if key[0] == 'browser':
+            cap = self.capture
+            with cap._lock:
+                if not cap._running or cap.owner is None or (cap.profile_revision, cap.profile_channel) != key[1]: return
+                session = cap.capture_session
+            if not session: return
+        else:
+            session = 'wasapi'
+        if valid(key):
+            self._publish(sid, source, translation, state, session)
 
     async def _subtitle_handler(self, ws):
         if len(self.clients) >= 8:

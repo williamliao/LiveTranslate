@@ -203,6 +203,7 @@ class LiveTranslateApp:
         self._browser.glossary_router = self._glossary
         self._latency = LatencyTelemetry()
         self._browser.latency = self._latency
+        self._browser.rt1_valid = lambda key: self._running and not self._paused and capture_key(self) == key and self._audio.wanted() is None  # V1.8.5 reliability
         self._browser.rt1_glossary_hints = self._rt1.glossary_hints if self._rt1 else None  # V1.8.3 Realtime1 glossary
         self._browser.pipeline_mode = ("realtime1_bilingual" if self._rt1.bilingual else "realtime1") if self._rt1 else "cascade"  # V1.8.1 bilingual
         self._vad = VADProcessor(
@@ -1278,6 +1279,8 @@ class LiveTranslateApp:
     def start(self):
         if self._running:
             return
+        if self._rt1 is not None and any(t is not None and t.is_alive() for t in (self._capture_thread, self._asr_thread)):
+            raise RuntimeError("Previous Realtime1 worker is still stopping; retry Start")
         n = len(self._subwin.get_target_languages()) if self._subwin else 1
         self._tl_executor = ThreadPoolExecutor(max_workers=max(8, n + 1))
         self._primary_tl_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="primary-tl")
@@ -1316,17 +1319,32 @@ class LiveTranslateApp:
 
     def stop(self):
         self._running = False
+        if self._rt1 is not None:
+            self._rt1_generation += 1
         self._asr_preview.clear()
         self._audio.stop()
         if self._capture_thread:
             self._capture_thread.join(timeout=3)
-            self._capture_thread = None
-        self._asr_queue.put(None)
+            if self._rt1 is None or not self._capture_thread.is_alive():
+                self._capture_thread = None
+        if self._rt1 is not None:
+            # The worker may have exited already; a blocking put on a full queue would deadlock.
+            while True:
+                try:
+                    item = self._asr_queue.get_nowait()
+                    if item is not None and item[0] == 'audio_switch_barrier': item[1].set()
+                except queue.Empty:
+                    break
+            try: self._asr_queue.put_nowait(None)
+            except queue.Full: pass
+        else:
+            self._asr_queue.put(None)
         if self._asr_thread:
             self._asr_thread.join(timeout=10)
             if self._asr_thread.is_alive():
                 log.warning("ASR thread still running after timeout, proceeding with cleanup")
-            self._asr_thread = None
+            if self._rt1 is None or not self._asr_thread.is_alive():
+                self._asr_thread = None
         # Flush remaining VAD buffer after pipeline threads are done
         if self._interim_active:
             remaining = self._vad.force_flush()
@@ -1364,6 +1382,9 @@ class LiveTranslateApp:
     def pause(self):
         self._paused = True
         self._rt1_generation += 1
+        if self._rt1 is not None:
+            with self._vad_lock:
+                self._vad._reset()
         self._asr_preview.clear()
         self._interim_active = False
         self._interim_pending = ""
@@ -1770,7 +1791,10 @@ class LiveTranslateApp:
         while self._running:
             apply_pending_source(self)
             profile_session = synchronize_profile(self, profile_session)
+            rt1_key = capture_key(self) if self._rt1 is not None else None
             item = self._audio.get_audio(timeout=1.0)
+            if self._rt1 is not None and (rt1_key is None or capture_key(self) != rt1_key):
+                continue
             # A connection may change while waiting for PCM. Never mix sessions.
             current = self._audio.browser.profile_session() if self._audio.mode else None
             if current != profile_session:
@@ -1780,9 +1804,11 @@ class LiveTranslateApp:
                     n = self._vad._get_effective_silence_limit() + 1
                     for _ in range(n):
                         with self._vad_lock:
+                            if self._rt1 is not None and (self._paused or capture_key(self) != rt1_key):
+                                break
                             seg = self._vad.process_chunk(silence_chunk)
                         if seg is not None and self._asr_ready:
-                            self._enqueue_asr("vad_flush", seg)
+                            self._enqueue_asr("vad_flush", seg, rt1_key)
                             break
                 continue
 
@@ -1797,11 +1823,13 @@ class LiveTranslateApp:
                 self._overlay.update_monitor(rms, self._vad.last_confidence, mic_rms)
 
             with self._vad_lock:
+                if self._rt1 is not None and (self._paused or capture_key(self) != rt1_key):
+                    continue
                 speech_segment = self._vad.process_chunk(chunk)
 
             if speech_segment is None:
                 if self._rt1 is not None:
-                    rt1_schedule(self)
+                    rt1_schedule(self, rt1_key)
                     continue
                 # Still accumulating — check for interim ASR
                 if (self._rt1 is None and self._incremental_enabled and self._asr_ready
@@ -1820,16 +1848,23 @@ class LiveTranslateApp:
                 log.debug("ASR not ready, dropping segment")
                 continue
 
-            self._enqueue_asr("vad_flush", speech_segment)
+            self._enqueue_asr("vad_flush", speech_segment, rt1_key)
 
-    def _enqueue_asr(self, seg_type: str, segment):
+    def _enqueue_asr(self, seg_type: str, segment, rt1_key=None):
+        if self._rt1 is not None and not self._running: return
         item = (seg_type, segment, time.monotonic())
         if self._rt1 is not None and seg_type == "vad_flush":
             rt1_invalidate(self)
-            item += (capture_key(self),)
+            if rt1_key is None or capture_key(self) != rt1_key:
+                self._latency.skip("stale_session")
+                return
+            item += (rt1_key,)
         try:
             self._asr_queue.put_nowait(item)
         except queue.Full:
+            if self._rt1 is not None:
+                self._latency.skip("queue_full")
+                return  # Never evict a source-switch barrier.
             try:
                 dropped = self._asr_queue.get_nowait()
                 log.warning(f"ASR queue full, dropped {dropped[0]} segment")
@@ -1877,7 +1912,7 @@ class LiveTranslateApp:
                     if len(item) == 4 and item[3] is not None:
                         direct_segment(self, segment, item[2], item[3])
                     else:
-                        self._latency.skip()
+                        self._latency.skip("stale_session")
                     continue
                 if self._interim_active:
                     self._process_interim_final(segment)

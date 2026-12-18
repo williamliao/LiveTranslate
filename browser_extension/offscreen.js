@@ -1,8 +1,9 @@
 // LiveTranslate V1.7.5 tab isolation
 // LiveTranslate V1.7.3 dynamic glossary
 let stream,ctx,ws,node,starting=false,state='Idle',error='',frames=0,rms=0,tabId=null,cancelled=false,received=0,tabTitle="",watchdog=null,lastFrame=0,lastRx=0;
+let ltSession=null; // V1.8.5 reliability
 async function stop(reason=''){
- chrome.runtime.sendMessage({type:'lt-capture-ended'}).catch(()=>{});
+ chrome.runtime.sendMessage({type:'lt-capture-ended',capture_session:ltSession}).catch(()=>{});ltSession=null;
  state='Stopping';
  clearInterval(watchdog);watchdog=null;
  const socket=ws;ws=null;if(socket)socket.close();
@@ -18,7 +19,7 @@ async function start(m){
   if(!cfg||typeof cfg.token!=='string'||!cfg.token)throw Error('Audio configuration missing; save settings first');
   if(!Number.isInteger(cfg.port)||cfg.port<1||cfg.port>65535)throw Error('Invalid audio server port');
   const s=new WebSocket(`ws://127.0.0.1:${cfg.port}/audio`);ws=s;
-  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Audio handshake timed out')),5000);const done=(e)=>{clearTimeout(timer);e?reject(e):resolve();};s.onopen=()=>s.send(JSON.stringify({token:cfg.token,channel:m.channel||''}));s.onmessage=e=>{try{if(JSON.parse(e.data).type==='audio_ready')done();}catch{}};s.onerror=()=>done(Error('Audio WebSocket failed'));s.onclose=e=>done(Error(e.reason||`Audio closed ${e.code}`));});
+  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Audio handshake timed out')),5000);const done=(e)=>{clearTimeout(timer);e?reject(e):resolve();};s.onopen=()=>s.send(JSON.stringify({token:cfg.token,channel:m.channel||''}));s.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.type==='audio_ready'){if(typeof d.capture_session!=='string'||!/^[a-f0-9]{32}$/.test(d.capture_session)){done(Error('Capture session missing; update backend'));return;}ltSession=d.capture_session;done();}}catch{}};s.onerror=()=>done(Error('Audio WebSocket failed'));s.onclose=e=>done(Error(e.reason||`Audio closed ${e.code}`));});
   s.onmessage=e=>{try{const d=JSON.parse(e.data);if(ws===s&&d.type==='audio_stats'&&Number.isSafeInteger(d.frames)){received=d.frames;lastRx=Date.now();}}catch{}};
   s.onclose=e=>{if(ws===s)stop(e.code===1000&&e.reason==='Audio source changed'?'':e.reason||`Audio closed ${e.code}`);};s.onerror=()=>{if(ws===s)stop('Audio connection failed');};
   stream=await navigator.mediaDevices.getUserMedia({audio:{mandatory:{chromeMediaSource:'tab',chromeMediaSourceId:m.streamId}},video:false});
@@ -29,4 +30,4 @@ async function start(m){
   stream.getTracks().forEach(t=>t.addEventListener('ended',()=>stop('Tab capture ended'),{once:true}));await ctx.resume();if(cancelled||ws!==s)throw Error('Audio capture cancelled');state='Capturing';lastFrame=lastRx=Date.now();watchdog=setInterval(()=>{if(state!=='Capturing'||ws!==s)return;const now=Date.now();if(now-lastFrame>5000)stop('Audio frames stalled; start tab audio again');else if(now-lastRx>8000)stop('Python RX stalled; start tab audio again');},1000);
  }catch(e){await stop(e.message);throw e;}finally{starting=false;}
 }
-chrome.runtime.onMessage.addListener((m,s,reply)=>{if(s.id!==chrome.runtime.id||s.tab||m.target!=='audio-offscreen')return;if(m.type==='audio-status'){reply({state,error,frames,rms,tabId,tabTitle,received,starting});return;}if(m.type==='audio-start'){start(m).then(()=>reply({ok:true}),e=>reply({ok:false,error:e.message}));return true;}if(m.type==='audio-stop'){if(starting){cancelled=true;reply({ok:true});return;}stop().then(()=>reply({ok:true}));return true;}});
+chrome.runtime.onMessage.addListener((m,s,reply)=>{if(s.id!==chrome.runtime.id||s.tab||m.target!=='audio-offscreen')return;if(m.type==='audio-status'){reply({state,error,frames,rms,tabId,tabTitle,received,starting,capture_session:ltSession});return;}if(m.type==='audio-start'){start(m).then(()=>reply({ok:true,capture_session:ltSession}),e=>reply({ok:false,error:e.message}));return true;}if(m.type==='audio-stop'){if(starting){cancelled=true;reply({ok:true});return;}stop().then(()=>reply({ok:true}));return true;}});

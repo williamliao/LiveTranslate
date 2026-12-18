@@ -6,6 +6,7 @@ let ws, generation=0, retry, expiry, ports=new Set(), status={connection:'Discon
 let enabled=true;
 
 // Control messages still broadcast; subtitle payloads follow the selected route.
+let ltSession=null;const ltEndedSessions=new Set(); // V1.8.5 reliability
 let ltCaptureTab=null,ltRouteEpoch=0,ltRoutePolling=false,ltCaptureSuppressed=false;
 function ltRoute(){
  const s=status.source;
@@ -15,14 +16,20 @@ function ltRoute(){
  return 'none';
 }
 function ltResetRoute(){broadcast({type:'reset'});status.latest=null;ltPageMetrics.clear();}
-function ltSetCapture(id){if(ltCaptureTab!==id){ltCaptureTab=id;ltResetRoute();}}
+function ltSetCapture(id,session=null){if(!Number.isInteger(id)||typeof session!=="string"||! /^[a-f0-9]{32}$/.test(session)||ltEndedSessions.has(session)){id=null;session=null;}if(ltCaptureTab!==id||ltSession!==session){ltCaptureTab=id;ltSession=session;ltResetRoute();}}
 function ltInvalidateCapture(suppress=false){if(suppress)ltCaptureSuppressed=true;ltRouteEpoch++;ltSetCapture(null);}
-function ltSendSubtitle(d){const route=ltRoute();if(route==='none')return;for(const p of ports)if(route==='all'||p.sender?.tab?.id===route)send(p,d);}
+function ltAcceptSubtitle(d){const route=ltRoute();if(route==='none')return false;
+ const rt=['realtime1','realtime1_bilingual'].includes(status.source?.pipeline_mode);
+ if(!rt&&!d.capture_session)return true;
+ if(d.state==='asr_clear'&&!d.capture_session)return true;
+ return route==='all'?d.capture_session==='wasapi':typeof ltSession==='string'&&d.capture_session===ltSession;
+}
+function ltSendSubtitle(d){const route=ltRoute();if(!ltAcceptSubtitle(d))return;for(const p of ports)if(route==='all'||p.sender?.tab?.id===route)send(p,d);}
 function ltSource(s){const old=ltRoute();const prev=status.source;update({source:s});if(s.mode!=='browser'||!s.running||s.pending){ltInvalidateCapture();}if(old!==ltRoute()||prev?.mode!==s.mode)ltResetRoute();if(s.mode==='browser'&&s.running&&!s.pending)void ltRecoverCapture();}
 async function ltRecoverCapture(){
  if(ltRoutePolling||audioBusy||ltCaptureSuppressed||!status.source?.running||status.source.mode!=='browser'||status.source.pending)return;
  ltRoutePolling=true;const epoch=ltRouteEpoch;
- try{const a=await audioRequest({type:'audio-status'});if(epoch===ltRouteEpoch&&!audioBusy&&!ltCaptureSuppressed&&status.connection==='Connected'&&status.source?.mode==='browser'&&status.source.running&&!status.source.pending)ltSetCapture(a?.state==='Capturing'&&Number.isInteger(a.tabId)?a.tabId:null);}
+ try{const a=await audioRequest({type:'audio-status'});if(epoch===ltRouteEpoch&&!audioBusy&&!ltCaptureSuppressed&&status.connection==='Connected'&&status.source?.mode==='browser'&&status.source.running&&!status.source.pending)ltSetCapture(a?.state==='Capturing'&&Number.isInteger(a.tabId)?a.tabId:null,a?.state==='Capturing'?a.capture_session:null);}
  catch{if(epoch===ltRouteEpoch)ltSetCapture(null);}finally{ltRoutePolling=false;}
 }
 
@@ -50,7 +57,7 @@ async function connect(){
  try{const s=new WebSocket(`ws://127.0.0.1:${cfg.port}/`);ws=s;
  expiry=setTimeout(()=>{if(g===generation&&s.readyState===WebSocket.CONNECTING){update({error:'Connection timed out'});s.close();}},5000);
  s.onopen=()=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Connected',auth:'Waiting for subtitle',error:''});s.send(JSON.stringify({token:cfg.token}));};
- s.onmessage=e=>{if(g!==generation)return;try{const d=JSON.parse(e.data);if(d.type==='auth_ok'){update({auth:'Verified'});return;}if(d.type==='source_status'){ltSource(d);return;}if(d.type!=='subtitle'||!Number.isSafeInteger(d.segment_id)||!Number.isSafeInteger(d.revision))return;if(d.state==='asr_partial'||d.state==='asr_clear'){if(enabled)ltSendSubtitle(d);return;}if(ltRoute()==='none')return;update({auth:'Verified',count:status.count+1,latest:d,error:''});if(enabled)ltSendSubtitle(d);}catch{update({error:'Invalid subtitle message'});}};
+ s.onmessage=e=>{if(g!==generation)return;try{const d=JSON.parse(e.data);if(d.type==='auth_ok'){update({auth:'Verified'});return;}if(d.type==='source_status'){ltSource(d);return;}if(d.type!=='subtitle'||!Number.isSafeInteger(d.segment_id)||!Number.isSafeInteger(d.revision))return;if(d.state==='asr_partial'||d.state==='asr_clear'){if(enabled)ltSendSubtitle(d);return;}if(!ltAcceptSubtitle(d))return;update({auth:'Verified',count:status.count+1,latest:d,error:''});if(enabled)ltSendSubtitle(d);}catch{update({error:'Invalid subtitle message'});}};
  s.onerror=()=>{if(g===generation)update({error:'WebSocket failed; check server port and configured Origin'});};
  s.onclose=e=>{if(g!==generation)return;clearTimeout(expiry);update({connection:'Disconnected',auth:'Not verified',source:null,error:e.code===1008?'Authentication rejected (check token)':status.error||`Connection closed (${e.code})`});ltInvalidateCapture();ltResetRoute();retry=setTimeout(connect,2000);};
  }catch(e){update({connection:'Disconnected',error:e.message});retry=setTimeout(connect,2000);}
@@ -84,7 +91,7 @@ async function audioRequest(m){
     let unchanged=false;try{unchanged=(await chrome.tabs.get(tab.id)).url===tab.url;}catch{}
     if(!unchanged){await chrome.runtime.sendMessage({target:'audio-offscreen',type:'audio-stop'}).catch(()=>{});throw Error('Tab changed; start again');}
    }
-   if(result?.ok&&startEpoch===ltRouteEpoch)ltSetCapture(tab.id);
+   if(result?.ok&&startEpoch===ltRouteEpoch)ltSetCapture(tab.id,result.capture_session);
    return result;
   }finally{audioBusy=false;}
  }
@@ -102,5 +109,6 @@ chrome.tabs.onRemoved.addListener(id=>stopNavigatingTab(id));
 // Only accept lifecycle messages from the extension's own offscreen document.
 chrome.runtime.onMessage.addListener((m,s)=>{
  if(s.id!==chrome.runtime.id||s.tab||s.url!==chrome.runtime.getURL('offscreen.html')||m?.type!=='lt-capture-ended')return;
+ if(typeof m.capture_session==='string'){ltEndedSessions.add(m.capture_session);if(ltEndedSessions.size>32)ltEndedSessions.delete(ltEndedSessions.values().next().value);if(m.capture_session!==ltSession)return;}else if(audioBusy)return;
  ltInvalidateCapture(true);
 });
